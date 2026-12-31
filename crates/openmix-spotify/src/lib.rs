@@ -179,7 +179,11 @@ impl SpotifySource {
                 let redirect_uri = env_value(SPOTIFY_ENV_REDIRECT_URI).unwrap_or_else(|| DEFAULT_REDIRECT_URI.to_string());
                 let data_dir = options
                     .data_dir
-                    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".openmix").join("spotify")))
+                    .or_else(|| {
+                        std::env::var_os("USERPROFILE")
+                            .or_else(|| std::env::var_os("HOME"))
+                            .map(|h| PathBuf::from(h).join(".openmix").join("spotify"))
+                    })
                     .unwrap_or_else(|| PathBuf::from("spotify-cache"));
                 Arc::new(
                     LibrespotBackend::new(client_id, redirect_uri, data_dir)
@@ -389,5 +393,42 @@ mod tests {
         assert_eq!(item["album"]["images"][0]["url"].as_str().unwrap(), "https://i/a.jpg");
         assert_eq!(item["duration_ms"].as_f64().unwrap() / 1000.0, 210.0);
         assert_eq!(item["external_ids"]["isrc"].as_str().unwrap(), "USX1");
+    }
+
+    /// Real login + search + decrypt path, end to end. Run with:
+    ///   `$env:OPENMIX_ALLOW_SPOTIFY='1'; $env:SPOTIFY_CLIENT_ID='<id>';`
+    ///   `cargo test -p openmix-spotify live_login -- --ignored --nocapture`
+    /// The first call opens the browser; approve with the Premium account.
+    #[test]
+    #[ignore = "requires a real Spotify login + Premium account"]
+    fn live_login_search_and_decrypt() {
+        use std::time::Instant;
+        std::env::set_var(SPOTIFY_ENV_FLAG, "1");
+        let source = SpotifySource::new(SpotifySourceOptions { enabled: true, ..Default::default() })
+            .expect("SPOTIFY_CLIENT_ID must be set for the live test");
+        let started = Instant::now();
+        let results = source
+            .search(&SearchQuery { text: "deadmau5 strobe".into(), limit: Some(5), offset: None })
+            .expect("live search failed (approve the browser login if it opened)");
+        assert!(!results.tracks.is_empty(), "no tracks returned");
+        let track = &results.tracks[0];
+        println!(
+            "search ok in {:?}: {} - {} ({} s)",
+            started.elapsed(),
+            track.artist,
+            track.title,
+            track.duration_sec.unwrap_or_default()
+        );
+        let decrypt_started = Instant::now();
+        let handle = source
+            .get_stream_url(&track.source_track_id)
+            .expect("decrypt failed - audio key refusal (librespot #1649) or session issue");
+        let rest = handle.url.strip_prefix("file://").unwrap_or(&handle.url);
+        let windows_drive_form = rest.starts_with('/') && rest.chars().nth(1) == Some(':');
+        let path = PathBuf::from(if windows_drive_form { &rest[1..] } else { rest });
+        let size = std::fs::metadata(&path).expect("decrypted file missing").len();
+        println!("decrypted {} bytes of {} in {:?}", size, path.display(), decrypt_started.elapsed());
+        assert!(handle.url.starts_with("file://"));
+        assert!(size > 1_000_000, "suspiciously small decrypt");
     }
 }

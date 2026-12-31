@@ -172,15 +172,19 @@ fn describe_session_error(message: &str) -> String {
 
 /// Prefer the highest bitrate the account/format map offers; returns the file
 /// id, its bytes-per-second for the fetcher, and the container extension.
+/// The bps value is the ASSUMED PLAYBACK RATE used for the read-ahead window
+/// (`length + read_ahead_secs * bytes_per_second` in fetch/mod.rs), not the
+/// wire bitrate — we download the whole file, so we ask for a 10× window and
+/// let the network be the only throttle instead of track-length waits.
 fn pick_format(files: &librespot_metadata::audio::AudioFiles) -> Option<(librespot_core::FileId, usize, &'static str)> {
     let candidates: [(AudioFileFormat, usize, &str); 7] = [
-        (AudioFileFormat::OGG_VORBIS_320, 40_000, "ogg"),
-        (AudioFileFormat::MP3_320, 40_000, "mp3"),
-        (AudioFileFormat::OGG_VORBIS_160, 20_000, "ogg"),
-        (AudioFileFormat::MP3_256, 32_000, "mp3"),
-        (AudioFileFormat::MP3_160, 20_000, "mp3"),
-        (AudioFileFormat::OGG_VORBIS_96, 12_000, "ogg"),
-        (AudioFileFormat::MP3_96, 12_000, "mp3"),
+        (AudioFileFormat::OGG_VORBIS_320, 400_000, "ogg"),
+        (AudioFileFormat::MP3_320, 400_000, "mp3"),
+        (AudioFileFormat::MP3_256, 320_000, "mp3"),
+        (AudioFileFormat::OGG_VORBIS_160, 200_000, "ogg"),
+        (AudioFileFormat::MP3_160, 200_000, "mp3"),
+        (AudioFileFormat::OGG_VORBIS_96, 120_000, "ogg"),
+        (AudioFileFormat::MP3_96, 120_000, "mp3"),
     ];
     candidates.into_iter().find_map(|(format, bps, ext)| files.get(&format).map(|file| (*file, bps, ext)))
 }
