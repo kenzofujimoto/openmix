@@ -87,13 +87,16 @@ def separate(path: str | Path, out_dir: str | Path, *, model: str = DEFAULT_MODE
         raise FileNotFoundError(f"no such file: {source}")
     destination.mkdir(parents=True, exist_ok=True)
 
-    name = f"{model}_2" if vocal_only else model
+    # Demucs two-stems mode is a FLAG on the same model (there is no
+    # "htdemucs_2" checkpoint); the split still writes vocals/no_vocals.
+    name = model
     # get_model caches the checkpoint under ~/.cache/torch/hub.
     get_model(name)
 
-    args = ["-n", name, "-o", str(destination), "--flac", str(source)]
+    args = ["-n", name]
     if vocal_only:
-        args[1:1] = ["--two-stems", "vocals"]
+        args += ["--two-stems", "vocals"]
+    args += ["-o", str(destination), "--flac", str(source)]
     demucs_main(args)
 
     track_dir = destination / name / source.stem
