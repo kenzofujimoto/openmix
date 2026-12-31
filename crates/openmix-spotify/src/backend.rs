@@ -126,7 +126,12 @@ impl LibrespotBackend {
             return Ok(session);
         }
         let token = self.access_token()?;
-        let session = Session::new(SessionConfig::default(), None);
+        // Session::new grabs tokio::runtime::Handle::current() (session.rs:159),
+        // so it must run inside this backend's runtime context.
+        let session = {
+            let _guard = self.runtime.enter();
+            Session::new(SessionConfig::default(), None)
+        };
         self.runtime
             .block_on(session.connect(Credentials::with_access_token(token), false))
             .map_err(|error| describe_session_error(&error.to_string()))?;
