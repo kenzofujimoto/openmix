@@ -1,0 +1,12 @@
+[package]
+name = "openmix-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQLite-backed track library: analysis results, cues, crates, play history, cache bookkeeping."
+
+[dependencies]
+openmix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.37", features = ["bundled", "serde_json"] }
