@@ -116,7 +116,7 @@ pub fn encode_wav(channels: &[Vec<f32>], sample_rate: u32) -> Vec<u8> {
     out.extend_from_slice(&1u16.to_le_bytes()); // PCM
     out.extend_from_slice(&(channels.len() as u16).to_le_bytes());
     out.extend_from_slice(&sample_rate.to_le_bytes());
-    out.extend_from_slice(&((sample_rate as usize) * bytes_per_frame).to_le_bytes());
+    out.extend_from_slice(&(sample_rate as u32 * bytes_per_frame as u32).to_le_bytes());
     out.extend_from_slice(&(bytes_per_frame as u16).to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());
     out.extend_from_slice(b"data");
@@ -157,7 +157,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<AudioBuffer, String> {
         if body + size > bytes.len() && chunk != *b"data" {
             break;
         }
-        match chunk {
+        match &chunk {
             b"fmt " => {
                 format = u16le(body);
                 channel_count = u16le(body + 2) as usize;
@@ -296,8 +296,8 @@ mod tests {
 
     #[test]
     fn resample_changes_length_not_shape() {
-        let sr = 44_100;
-        let mut samples = vec![0.0f32; sr / 2]; // 0.5 s
+        let sr: u32 = 44_100;
+        let mut samples = vec![0.0f32; (sr / 2) as usize]; // 0.5 s
         for (i, s) in samples.iter_mut().enumerate() {
             *s = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr as f32).sin();
         }

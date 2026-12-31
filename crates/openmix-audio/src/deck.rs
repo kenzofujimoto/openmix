@@ -341,6 +341,10 @@ impl Deck {
         self.keylock
     }
 
+    pub fn max_pitch(&self) -> f64 {
+        self.max_pitch
+    }
+
     /// Set the pitch fader in percent, clamped to +/- max_pitch.
     pub fn set_pitch_percent(&mut self, percent: f64) -> f64 {
         let next = clamp(if percent.is_finite() { percent } else { 0.0 }, -self.max_pitch, self.max_pitch);
@@ -496,6 +500,13 @@ impl Deck {
 
     fn has(&self, stem: StemName) -> bool {
         self.channel(stem).is_some()
+    }
+
+    fn check_slot(&self, slot: usize) -> Result<(), String> {
+        if slot >= HOT_CUE_SLOTS {
+            return Err(format!("hot cue slot must be an integer in [0, {}], got {slot}", HOT_CUE_SLOTS - 1));
+        }
+        Ok(())
     }
 
     fn require_stems(&self) -> Result<(), String> {

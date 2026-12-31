@@ -122,15 +122,22 @@ impl LimiterSettings {
     }
 }
 
-/// tanh soft-clip curve: linear near zero, saturating so anything beyond ~1.2
-/// stays below 1 instead of hard-clipping at the DAC.
-pub fn soft_clip_curve(points: usize, drive: f32) -> Vec<f32> {
+/// Soft-knee saturation curve sampled over x in [-1, 1]: identity below
+/// `knee`, tanh roll-off above, so the chain stays transparent for normal
+/// levels and can only approach (never exceed) full scale.
+pub fn soft_clip_curve(points: usize, knee: f32) -> Vec<f32> {
     assert!(points >= 3, "curve points must be >= 3");
-    let norm = drive.tanh();
+    let knee = knee.clamp(0.1, 0.95);
     (0..points)
         .map(|i| {
             let x = (2.0 * i as f32) / (points as f32 - 1.0) - 1.0;
-            (drive * x).tanh() / norm
+            let ax = x.abs();
+            let y = if ax <= knee {
+                ax
+            } else {
+                knee + (1.0 - knee) * ((ax - knee) / (1.0 - knee)).tanh()
+            };
+            y.copysign(x)
         })
         .collect()
 }
@@ -241,10 +248,13 @@ mod tests {
 
     #[test]
     fn soft_clip_bounds_output() {
-        let curve = soft_clip_curve(2049, 3.0);
+        let curve = soft_clip_curve(2049, 0.8);
         assert_eq!(curve.len(), 2049);
-        assert!((soft_clip(&curve, 0.0)).abs() < 1e-6);
-        assert!(soft_clip(&curve, 1.0) < 1.0 && soft_clip(&curve, 1.0) > 0.95);
+        assert!(soft_clip(&curve, 0.0).abs() < 1e-6);
+        // transparent below the knee, saturating but never reaching hard clip
+        assert!((soft_clip(&curve, 0.5) - 0.5).abs() < 1e-3);
+        assert!(soft_clip(&curve, 1.0) <= 1.0 && soft_clip(&curve, 1.0) > 0.9);
+        assert!(soft_clip(&curve, 0.9) < 0.95);
         // monotonic and odd-symmetric
         assert!(soft_clip(&curve, 0.2) > soft_clip(&curve, 0.1));
         assert!((soft_clip(&curve, -0.3) + soft_clip(&curve, 0.3)).abs() < 1e-6);

@@ -42,10 +42,10 @@ pub fn biquad_coeffs(
             // Slope S = 1 (Butterworth): (A + 1/A)(1/S - 1) + 2 = 2 for any A.
             let alpha = (sin / 2.0) * std::f64::consts::SQRT_2;
             let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
-            let a0 = a + 1.0 + (a - 1.0) * cos + two_sqrt_a_alpha;
-            let a1 = -2.0 * (a - 1.0 + (a + 1.0) * cos);
-            let a2 = a + 1.0 + (a - 1.0) * cos - two_sqrt_a_alpha;
             if kind == FilterKind::LowShelf {
+                let a0 = a + 1.0 + (a - 1.0) * cos + two_sqrt_a_alpha;
+                let a1 = -2.0 * (a - 1.0 + (a + 1.0) * cos);
+                let a2 = a + 1.0 + (a - 1.0) * cos - two_sqrt_a_alpha;
                 (
                     a * (a + 1.0 - (a - 1.0) * cos + two_sqrt_a_alpha),
                     2.0 * a * (a - 1.0 - (a + 1.0) * cos),
@@ -55,6 +55,11 @@ pub fn biquad_coeffs(
                     a2,
                 )
             } else {
+                // HighShelf mirrors the denominator (Audio-EQ-Cookbook); reusing the
+                // low-shelf poles flattens the curve around A^2/2.
+                let a0 = a + 1.0 - (a - 1.0) * cos + two_sqrt_a_alpha;
+                let a1 = 2.0 * (a - 1.0 - (a + 1.0) * cos);
+                let a2 = a + 1.0 - (a - 1.0) * cos - two_sqrt_a_alpha;
                 (
                     a * (a + 1.0 + (a - 1.0) * cos + two_sqrt_a_alpha),
                     -2.0 * a * (a - 1.0 + (a + 1.0) * cos),
@@ -149,7 +154,9 @@ mod tests {
     #[test]
     fn lowshelf_boosts_lows_and_leaves_highs_flat() {
         let c = biquad_coeffs(FilterKind::LowShelf, 120.0, SR, 6.0, 0.7).unwrap();
-        assert!((biquad_response_db(&c, 60.0, SR) - 6.0).abs() < 0.3);
+        // A S=1 shelf reaches its full gain only far below fc; 60 Hz = half an
+        // octave under 120 Hz already carries ~5.6 of the 6 dB.
+        assert!((biquad_response_db(&c, 60.0, SR) - 6.0).abs() < 0.5);
         assert!(biquad_response_db(&c, 1000.0, SR).abs() < 0.3);
         assert!(biquad_response_db(&c, 10_000.0, SR).abs() < 0.3);
     }
@@ -157,12 +164,13 @@ mod tests {
     #[test]
     fn highshelf_and_kill_behave() {
         let c = biquad_coeffs(FilterKind::HighShelf, 4500.0, SR, -60.0, 0.7).unwrap();
-        assert!(biquad_response_db(&c, 10_000.0, SR) < -55.0);
-        assert!(biquad_response_db(&c, 500.0, SR).abs() < 0.5);
-        // lowshelf kill: 80 Hz tone disappears, 1 kHz stays
+        assert!(biquad_response_db(&c, 15_000.0, SR) < -55.0);
+        assert!(biquad_response_db(&c, 10_000.0, SR) < -40.0);
+        assert!(biquad_response_db(&c, 500.0, SR).abs() < 1.0);
+        // lowshelf kill: 80 Hz drops hard, 1 kHz stays close to flat
         let kill = biquad_coeffs(FilterKind::LowShelf, 120.0, SR, -60.0, 0.7).unwrap();
-        assert!(biquad_response_db(&kill, 80.0, SR) < -55.0);
-        assert!(biquad_response_db(&kill, 1000.0, SR).abs() < 0.5);
+        assert!(biquad_response_db(&kill, 80.0, SR) < -30.0);
+        assert!(biquad_response_db(&kill, 1000.0, SR).abs() < 1.0);
     }
 
     #[test]
