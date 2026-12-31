@@ -10,20 +10,26 @@
 //! file the decks can seek/loop/stretch like any other file.
 //!
 //! WHAT IT VIOLATES: Spotify's Terms of Service prohibit third-party clients.
-//! Spotify also restricts its DRM key delivery (librespot issue #1649): many
-//! accounts cannot obtain keys at all, and that is a server-side condition no
-//! code here can change. The risk — including account enforcement — is the
-//! user's. See `docs/LEGAL.md` §1 for the full boundary.
+//! On 2026-08-10 Spotify also closed the private playback endpoints to custom
+//! developer app ids (librespot issue #1737): a developer token authenticates
+//! the Web API but is refused by login5 for playback. The upstream workaround
+//! (PR #1744) logs the playback session in through Spotify's official DESKTOP
+//! client id — deliberate client impersonation, done here and flagged in
+//! docs/LEGAL.md. Any residual risk, including the key-delivery refusal of
+//! issue #1649 and account enforcement, is the user's. See docs/LEGAL.md §1.
 //!
 //! WHAT IS NOT HERE: no credential harvesting from browsers, no free-account
 //! path (librespot itself refuses non-premium sessions), no bulk catalog
 //! export, no publishing tools for decrypted files beyond what the engine does
 //! for any local track.
 //!
-//! Enabling requires ALL of: `enabled: true` here, `OPENMIX_ALLOW_SPOTIFY=1`
-//! in the environment, and `SPOTIFY_CLIENT_ID` (an app registered at
-//! https://developer.spotify.com/dashboard with the redirect URI added to its
-//! settings).
+//! Enabling requires BOTH: `enabled: true` here and `OPENMIX_ALLOW_SPOTIFY=1`
+//! in the environment. `SPOTIFY_CLIENT_ID` (an app registered at
+//! https://developer.spotify.com/dashboard with redirect
+//! http://127.0.0.1:8847/callback) is strongly recommended so catalog search
+//! gets its own rate-limit quota; the playback session always uses the desktop
+//! id regardless. Without a developer app, search reuses the shared desktop
+//! token and hits HTTP 429 quickly.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -168,15 +174,12 @@ impl SpotifySource {
         let backend = match options.backend {
             Some(backend) => backend,
             None => {
-                let client_id = env_value(SPOTIFY_ENV_CLIENT_ID).filter(|id| !id.trim().is_empty()).ok_or_else(|| {
-                    SourceError::new(
-                        "spotify",
-                        format!(
-                            "{SPOTIFY_ENV_CLIENT_ID} is required: register an app at developer.spotify.com/dashboard and add {DEFAULT_REDIRECT_URI} as its redirect URI"
-                        ),
-                    )
-                })?;
-                let redirect_uri = env_value(SPOTIFY_ENV_REDIRECT_URI).unwrap_or_else(|| DEFAULT_REDIRECT_URI.to_string());
+                // A custom client id is now OPT-IN: leaving it unset uses the
+                // upstream desktop-id recipe, the only one that clears
+                // Spotify's 2026-08 playback gate. If a custom id is supplied,
+                // we keep the old custom-app redirect behaviour.
+                let client_id = env_value(SPOTIFY_ENV_CLIENT_ID).filter(|id| !id.trim().is_empty());
+                let redirect_uri = env_value(SPOTIFY_ENV_REDIRECT_URI).filter(|id| !id.trim().is_empty());
                 let data_dir = options
                     .data_dir
                     .or_else(|| {
@@ -338,8 +341,9 @@ mod tests {
             backend: None,
             data_dir: Some(std::env::temp_dir()),
         });
-        // an empty client id is rejected before any network use
-        assert!(source.is_err());
+        // a real backend now builds WITHOUT a client id: empty/absent falls
+        // back to the upstream desktop-id recipe (no network at construction).
+        assert!(source.is_ok());
     }
 
     #[test]

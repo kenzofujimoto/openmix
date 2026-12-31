@@ -24,21 +24,45 @@ use serde::{Deserialize, Serialize};
 
 use crate::{SpotifyBackend, SpotifyTrackDto, DEFAULT_REDIRECT_URI, MAX_LIMIT};
 
-const SCOPES: [&str; 3] = ["streaming", "user-read-private", "user-read-email"];
+/// Spotify's OFFICIAL desktop client id (KEYMASTER in librespot; the same one
+/// `SessionConfig::default()` uses). Since the 2026-08-10 server-side
+/// lockdown (librespot issue #1737) tokens minted by custom developer apps
+/// authenticate the Web API but are refused by login5 for playback sessions;
+/// the upstream working recipe (librespot PR #1744, examples/get_creds.rs)
+/// logs in through this id with its whitelisted loopback redirect. Using it
+/// is deliberate client impersonation — one more reason this crate stays
+/// opt-in and documented in docs/LEGAL.md.
+pub const DESKTOP_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
+
+const SCOPES: [&str; 1] = ["streaming"];
 const WEB_API: &str = "https://api.spotify.com/v1";
 
 /// Persisted token state. `OAuthToken.expires_at` is a monotonic `Instant`, so
 /// the remaining lifetime is converted to wall-clock time before saving.
+/// `client_id` guards against reusing a token minted for a different app
+/// (e.g. the old custom-app default) against the current flow.
 #[derive(Serialize, Deserialize)]
 struct StoredToken {
     access_token: String,
     refresh_token: String,
     expires_at_ms: u64,
+    client_id: String,
+}
+
+/// One OAuth login context. Post-2026 we need TWO: the user's own developer
+/// app for the (per-token rate-limited) Web API, and the official desktop id
+/// for the login5 playback session that Spotify now gates on client id.
+pub struct OAuthFlow {
+    client_id: String,
+    redirect_uri: String,
+    token_file: &'static str,
 }
 
 pub struct LibrespotBackend {
-    client_id: String,
-    redirect_uri: String,
+    /// Web API search/metadata token source (developer app when configured).
+    api: OAuthFlow,
+    /// Playback session token source (desktop id recipe from librespot #1744).
+    playback: OAuthFlow,
     data_dir: PathBuf,
     http: reqwest::blocking::Client,
     runtime: tokio::runtime::Runtime,
@@ -46,13 +70,35 @@ pub struct LibrespotBackend {
 }
 
 impl LibrespotBackend {
-    pub fn new(client_id: impl Into<String>, redirect_uri: impl Into<String>, data_dir: impl Into<PathBuf>) -> Result<Self, String> {
+    /// `client_id: None` makes the Web API reuse the desktop-id token (it
+    /// works but shares a global rate budget, so 429s are likely). Setting
+    /// `SPOTIFY_CLIENT_ID` gives search its own quota; the playback session
+    /// ALWAYS uses the desktop id, the only one clearing the 2026 gate.
+    pub fn new(client_id: Option<String>, redirect_uri: Option<String>, data_dir: impl Into<PathBuf>) -> Result<Self, String> {
         let data_dir = data_dir.into();
         fs::create_dir_all(&data_dir).map_err(|error| format!("cannot create spotify cache dir: {error}"))?;
         let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
+        let desktop_id = SessionConfig::default().client_id.clone();
+        let playback = OAuthFlow {
+            client_id: desktop_id.clone(),
+            redirect_uri: DESKTOP_REDIRECT_URI.to_string(),
+            token_file: "token-playback.json",
+        };
+        let api = match client_id.filter(|id| !id.trim().is_empty()) {
+            Some(id) => OAuthFlow {
+                client_id: id,
+                redirect_uri: redirect_uri.unwrap_or_else(|| DEFAULT_REDIRECT_URI.to_string()),
+                token_file: "token-api.json",
+            },
+            None => OAuthFlow {
+                client_id: desktop_id,
+                redirect_uri: DESKTOP_REDIRECT_URI.to_string(),
+                token_file: "token-playback.json",
+            },
+        };
         Ok(Self {
-            client_id: client_id.into(),
-            redirect_uri: redirect_uri.into(),
+            api,
+            playback,
             data_dir,
             http: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(20))
@@ -64,46 +110,48 @@ impl LibrespotBackend {
         })
     }
 
-    fn token_path(&self) -> PathBuf {
-        self.data_dir.join("token.json")
+    fn token_path(&self, flow: &OAuthFlow) -> PathBuf {
+        self.data_dir.join(flow.token_file)
     }
 
-    fn stored_token(&self) -> Option<StoredToken> {
-        let text = fs::read_to_string(self.token_path()).ok()?;
-        serde_json::from_str(&text).ok()
+    fn stored_token(&self, flow: &OAuthFlow) -> Option<StoredToken> {
+        let text = fs::read_to_string(self.token_path(flow)).ok()?;
+        let stored: StoredToken = serde_json::from_str(&text).ok()?;
+        (stored.client_id == flow.client_id).then_some(stored)
     }
 
-    fn save_token(&self, token: &librespot_oauth::OAuthToken) -> Result<(), String> {
+    fn save_token(&self, flow: &OAuthFlow, token: &librespot_oauth::OAuthToken) -> Result<(), String> {
         let remaining = token.expires_at.saturating_duration_since(Instant::now()).as_secs();
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
         let stored = StoredToken {
             access_token: token.access_token.clone(),
             refresh_token: token.refresh_token.clone(),
             expires_at_ms: now_ms + remaining * 1000,
+            client_id: flow.client_id.clone(),
         };
         let json = serde_json::to_string_pretty(&stored).map_err(|error| error.to_string())?;
-        fs::write(self.token_path(), json).map_err(|error| error.to_string())
+        fs::write(self.token_path(flow), json).map_err(|error| error.to_string())
     }
 
-    fn oauth_client(&self) -> Result<librespot_oauth::OAuthClient, String> {
-        OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
+    fn oauth_client(&self, flow: &OAuthFlow) -> Result<librespot_oauth::OAuthClient, String> {
+        OAuthClientBuilder::new(&flow.client_id, &flow.redirect_uri, SCOPES.to_vec())
             .open_in_browser()
             .build()
             .map_err(|error| format!("oauth client setup failed: {error}"))
     }
 
-    /// Valid access token, refreshing or logging in as needed. The first login
-    /// opens the browser and blocks until the user approves (or the flow dies).
-    fn access_token(&self) -> Result<String, String> {
-        let client = self.oauth_client()?;
-        if let Some(stored) = self.stored_token() {
+    /// Valid access token for one flow, refreshing or logging in as needed.
+    /// The first login opens the browser and blocks until the user approves.
+    fn access_token(&self, flow: &OAuthFlow) -> Result<String, String> {
+        let client = self.oauth_client(flow)?;
+        if let Some(stored) = self.stored_token(flow) {
             let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
             if stored.expires_at_ms > now_ms + 60_000 {
                 return Ok(stored.access_token);
             }
             match client.refresh_token(&stored.refresh_token) {
                 Ok(token) => {
-                    self.save_token(&token)?;
+                    self.save_token(flow, &token)?;
                     return Ok(token.access_token);
                 }
                 Err(error) => {
@@ -115,8 +163,11 @@ impl LibrespotBackend {
         }
         let token = client
             .get_access_token()
-            .map_err(|error| format!("spotify login failed: {error} (check SPOTIFY_CLIENT_ID and that {DEFAULT_REDIRECT_URI} is registered on the app)"))?;
-        self.save_token(&token)?;
+            .map_err(|error| format!(
+                "spotify login failed: {error} (add {} to the app's redirect URIs if this is a custom client)",
+                flow.redirect_uri
+            ))?;
+        self.save_token(flow, &token)?;
         Ok(token.access_token)
     }
 
@@ -125,7 +176,7 @@ impl LibrespotBackend {
         if let Some(session) = self.session.lock().map_err(|_| "session lock poisoned")?.clone() {
             return Ok(session);
         }
-        let token = self.access_token()?;
+        let token = self.access_token(&self.playback)?;
         // Session::new grabs tokio::runtime::Handle::current() (session.rs:159),
         // so it must run inside this backend's runtime context.
         let session = {
@@ -147,17 +198,23 @@ impl LibrespotBackend {
     }
 
     fn get_json(&self, url: &str) -> Result<serde_json::Value, String> {
-        let token = self.access_token()?;
+        let token = self.access_token(&self.api)?;
         let response = self
             .http
             .get(url)
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
             .send()
             .map_err(|error| error.to_string())?;
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(
+                "spotify Web API rate limit (HTTP 429): wait a minute and retry, or set SPOTIFY_CLIENT_ID to a registered app for a dedicated quota"
+                    .to_string(),
+            );
+        }
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             // token revoked server-side; force a refresh/re-login next call
             self.drop_session();
-            fs::remove_file(self.token_path()).ok();
+            fs::remove_file(self.token_path(&self.api)).ok();
             return Err("spotify rejected the access token — run the search again to re-login".to_string());
         }
         if !response.status().is_success() {

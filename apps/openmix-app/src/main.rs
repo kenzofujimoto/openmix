@@ -15,12 +15,13 @@ use openmix_audio::{
 };
 use openmix_core::beatgrid::BeatGrid;
 use openmix_core::keys::{format_camelot, harmonic_compatibility, parse_camelot};
-use openmix_core::types::{SearchQuery, StemName, TrackMetadata};
+use openmix_core::types::{SearchQuery, StemName, TrackMetadata, TrackSource};
 use openmix_library::{AnalysisRow, Library};
 use openmix_pipeline::{Home, JobEvent, JobState, Pipeline, SqliteQueue};
 use openmix_sources::{
     DeezerSource, InternetArchiveOptions, InternetArchiveSource, LocalFolderSource,
     LocalFolderSourceOptions, ReqwestFetcher, SoundCloudOptions, SoundCloudSource, SourceRegistry,
+    YtdlpSource, YtdlpSourceOptions,
 };
 use openmix_worker::WorkerClient;
 use rusqlite::Connection;
@@ -81,6 +82,9 @@ struct App {
     library: Arc<Mutex<Library>>,
     pipeline: Arc<Mutex<Pipeline<SqliteQueue>>>,
     registry: Arc<SourceRegistry>,
+    /// Set only when the grey-zone yt-dlp bridge is enabled; a pasted URL in
+    /// the search field resolves through it (no catalog search on purpose).
+    ytdlp_bridge: Option<Arc<YtdlpSource>>,
     events: Arc<Mutex<VecDeque<JobEvent>>>,
     decks: [DeckSlot; 2],
     search_text: String,
@@ -156,6 +160,17 @@ impl App {
                 openmix_sources::JamendoOptions { client_id, ..Default::default() },
             ) {
                 let _ = registry.register(Arc::new(jamendo), openmix_sources::PRIORITY_JAMENDO);
+            }
+        }
+        // yt-dlp bridge (grey zone, off by default): paste a specific URL into
+        // the search field and the full track resolves through it. No catalog
+        // search, no bulk anything — see docs/LEGAL.md.
+        let mut ytdlp_bridge: Option<Arc<YtdlpSource>> = None;
+        if std::env::var("OPENMIX_ALLOW_YTDLP").as_deref() == Ok("1") {
+            if let Ok(source) = YtdlpSource::new(YtdlpSourceOptions { enabled: true, ..Default::default() }) {
+                let source = Arc::new(source);
+                ytdlp_bridge = Some(Arc::clone(&source));
+                let _ = registry.register(source, openmix_sources::PRIORITY_GREY_ZONE);
             }
         }
         let registry = Arc::new(registry);
@@ -329,6 +344,7 @@ impl App {
             library,
             pipeline,
             registry,
+            ytdlp_bridge,
             events,
             decks,
             search_text: String::new(),
@@ -580,9 +596,33 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let query = SearchQuery { text: text.clone(), limit: Some(40), offset: None };
         let registry = Arc::clone(&self.registry);
         let tx = self.search_tx.clone();
+        // A pasted URL is not a search: resolve it through the yt-dlp bridge
+        // (when enabled) and show exactly that one track.
+        if text.starts_with("http://") || text.starts_with("https://") {
+            match self.ytdlp_bridge.clone() {
+                Some(bridge) => {
+                    thread::spawn(move || {
+                        let tracks = match bridge.get_metadata(&text) {
+                            Ok(track) => vec![track],
+                            Err(error) => {
+                                eprintln!("yt-dlp resolve failed: {}", error.message);
+                                vec![]
+                            }
+                        };
+                        let _ = tx.send(tracks);
+                    });
+                    self.search_note = format!("resolving URL via yt-dlp...");
+                }
+                None => {
+                    self.search_note =
+                        "a pasted URL needs the yt-dlp bridge: set OPENMIX_ALLOW_YTDLP=1 (see docs/LEGAL.md)".to_string();
+                }
+            }
+            return;
+        }
+        let query = SearchQuery { text: text.clone(), limit: Some(40), offset: None };
         thread::spawn(move || {
             let merged = registry.search_all(&query, &openmix_sources::SearchAllOptions::default());
             let _ = tx.send(merged.tracks);
