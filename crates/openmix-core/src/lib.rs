@@ -21,5 +21,6 @@ pub use sync::{
 };
 pub use types::{
     make_track_id, parse_track_id, LicenseInfo, LicenseKind, SearchQuery, SearchResult,
-    SourceCapabilities, SourceId, StemName, StreamHandle, TrackMetadata, TrackSource, STEM_NAMES,
+    SourceCapabilities, SourceError, SourceId, StemName, StreamHandle, TrackMetadata, TrackSource,
+    STEM_NAMES,
 };

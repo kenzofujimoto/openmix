@@ -27,7 +27,7 @@ pub struct LicenseInfo {
     pub allows_commercial: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackMetadata {
     /// Globally unique id, formatted as `"{source}:{sourceTrackId}"`.
     pub id: String,
@@ -73,7 +73,7 @@ pub struct SearchQuery {
     pub offset: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
     pub tracks: Vec<TrackMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,23 +179,23 @@ pub enum BeatQuantize {
 }
 
 /// Build the globally unique track id. `source` must not contain a colon.
-pub fn make_track_id(source: &str, source_track_id: &str) -> Result<String, String> {
+pub fn make_track_id(source: &str, source_track_id: &str) -> Result<String, SourceError> {
     if source.is_empty() || source.contains(':') {
-        return Err(format!("Invalid source id: \"{source}\""));
+        return Err(SourceError::new("core", format!("Invalid source id: \"{source}\"")));
     }
     if source_track_id.is_empty() {
-        return Err("sourceTrackId must not be empty".to_string());
+        return Err(SourceError::new("core", "sourceTrackId must not be empty"));
     }
     Ok(format!("{source}:{source_track_id}"))
 }
 
 /// Split a global track id at the first colon (source ids never contain colons).
 /// Windows drive letters in local paths survive because only the first colon splits.
-pub fn parse_track_id(track_id: &str) -> Result<(SourceId, String), String> {
+pub fn parse_track_id(track_id: &str) -> Result<(SourceId, String), SourceError> {
     let sep = track_id.find(':').filter(|pos| *pos > 0 && *pos + 1 < track_id.len());
     match sep {
         Some(at) => Ok((track_id[..at].to_string(), track_id[at + 1..].to_string())),
-        None => Err(format!("Invalid track id: \"{track_id}\"")),
+        None => Err(SourceError::new("core", format!("Invalid track id: \"{track_id}\""))),
     }
 }
 

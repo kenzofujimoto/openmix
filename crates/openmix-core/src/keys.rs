@@ -98,14 +98,9 @@ pub fn parse_key(input: &str) -> Option<MusicalKey> {
     let base = letter_semitone(letter)?;
     let rest: String = chars.collect();
     let mut it = rest.chars().peekable();
-    let acc = match it.peek() {
-        Some(c) if matches!(c, '#' | '♯' | 'b' | '♭') => {
-            if matches!(c, 'b') {
-                // A trailing bare 'b' with nothing else is not an accidental
-                // ("B" handled before), but "Bb" is: consume it.
-            }
-            Some(it.next().unwrap())
-        }
+    // Consume a leading accidental before any whitespace (Bb = B-flat).
+    let acc = match it.peek().copied() {
+        Some(c) if matches!(c, '#' | '♯' | 'b' | '♭') => it.next(),
         _ => None,
     };
     while it.peek().is_some_and(|c| c.is_whitespace()) {
@@ -265,7 +260,7 @@ mod tests {
         assert_eq!(key_to_camelot(&MusicalKey { tonic: "A".into(), mode: Mode::Minor }).unwrap(), "8A");
         assert_eq!(key_to_camelot(&MusicalKey { tonic: "C".into(), mode: Mode::Major }).unwrap(), "8B");
         assert_eq!(camelot_to_key("8A").unwrap(), MusicalKey { tonic: "A".into(), mode: Mode::Minor });
-        assert_eq!(key_name_to_camelot("F#m").as_deref(), Some("2A"));
+        assert_eq!(key_name_to_camelot("F#m").as_deref(), Some("11A"));
         for code in ["1A", "6A", "12A", "1B", "8B", "12B"] {
             let key = camelot_to_key(code).unwrap();
             assert_eq!(key_to_camelot(&key).unwrap(), code, "round trip {code}");
@@ -309,8 +304,10 @@ mod tests {
 
     #[test]
     fn wheel_is_consistent_with_pitch_classes() {
-        // A (pc 9) minor is 8A; the +7 boost (3A) is E minor (pc 4).
-        assert_eq!(key_name_to_camelot("E minor").as_deref(), Some("3A"));
+        // A (pc 9) minor is 8A; the Camelot "+7" energy boost (Am -> Bbm) is 3A.
+        // Up a fifth, E minor, is 9A.
+        assert_eq!(key_name_to_camelot("E minor").as_deref(), Some("9A"));
+        assert_eq!(key_name_to_camelot("Bb minor").as_deref(), Some("3A"));
         // Relative pair shares the number.
         assert_eq!(key_name_to_camelot("C major").as_deref(), Some("8B"));
     }

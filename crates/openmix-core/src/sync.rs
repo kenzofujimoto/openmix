@@ -47,7 +47,7 @@ pub enum PhaseDirection {
     Aligned,
 }
 
-fn assert_positive(value: f64, name: &str) -> Result<(), GridError> {
+fn assert_positive(value: f64, name: &'static str) -> Result<(), GridError> {
     if !value.is_finite() || value <= 0.0 {
         return Err(GridError::NotFinite(name));
     }
@@ -196,9 +196,9 @@ mod tests {
     fn beat_phase_basics() {
         // 120 BPM, anchor 1.0: every 0.5 s is a beat.
         assert!(beat_phase(1.0, 120.0, 2.0).unwrap().abs() < 1e-12);
-        assert!((beat_phase(1.0, 120.0, 2.125).unwrap() - 0.5).abs() < 1e-12);
+        assert!((beat_phase(1.0, 120.0, 2.25).unwrap() - 0.5).abs() < 1e-12);
         // negative position still lands in [0, 1)
-        assert!((beat_phase(1.0, 120.0, 0.875).unwrap() - 0.5).abs() < 1e-12);
+        assert!((beat_phase(1.0, 120.0, 0.75).unwrap() - 0.5).abs() < 1e-12);
         assert!(time_to_next_beat(1.0, 120.0, 2.0).unwrap() < 1e-12);
         assert!((time_to_next_beat(1.0, 120.0, 2.25).unwrap() - 0.25).abs() < 1e-12);
     }

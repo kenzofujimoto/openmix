@@ -190,9 +190,9 @@ mod tests {
     fn snapping() {
         assert!((nearest_beat_time_sec(&grid(), 2.21).unwrap() - 2.0).abs() < 1e-9);
         assert!((snap_to_grid(&grid(), 2.3, BeatQuantize::Beat).unwrap() - 2.5).abs() < 1e-9);
-        // bar snap: nearest multiple of 4 beats from the anchor
-        assert!((snap_to_grid(&grid(), 2.3, BeatQuantize::Bar).unwrap() - 1.0).abs() < 1e-9);
-        assert!((snap_to_grid(&grid(), 3.1, BeatQuantize::Bar).unwrap() - 5.0).abs() < 1e-9);
+        // bar snap: nearest multiple of 4 beats from the anchor (lines at 1, 3, 5 ...)
+        assert!((snap_to_grid(&grid(), 2.3, BeatQuantize::Bar).unwrap() - 3.0).abs() < 1e-9);
+        assert!((snap_to_grid(&grid(), 3.1, BeatQuantize::Bar).unwrap() - 3.0).abs() < 1e-9);
     }
 
     #[test]

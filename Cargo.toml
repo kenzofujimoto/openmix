@@ -10,11 +10,14 @@ members = [
   "apps/openmix-app",
 ]
 
+[profile.dev]
+# dsp-heavy unit tests run close to release speed even during dev loops
+opt-level = 1
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/kenzofujimoto/openmix"
 
 [workspace.dependencies]
 openmix-core = { path = "crates/openmix-core" }
@@ -26,4 +29,3 @@ openmix-pipeline = { path = "crates/openmix-pipeline" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "2"
