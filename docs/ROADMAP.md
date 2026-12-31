@@ -111,8 +111,10 @@ their test suites; the Python worker (step 3) is unchanged by the pivot. Steps
 1. **Rust, not Electron** (user decision 2026-12-31): one native process;
    egui UI; cpal audio; rusqlite. The TS workspace is retired to git history.
 2. **Mainstream catalogue without a subscription** — not implemented as
-   specified. The shipped answer is own-files + Jamendo/Deezer previews + the
-   opt-in yt-dlp bridge; `docs/LEGAL.md` explains the boundary.
+   specified. The shipped answer is own-files + Jamendo/Internet Archive/
+   SoundCloud previews-and-full-length + Deezer previews + the opt-in yt-dlp
+   bridge; `docs/LEGAL.md` explains the boundary and why librespot/Bandcamp
+   are not it.
 3. **BullMQ** — needs Redis; shipped the planned `QueuePort` with the SQLite
    driver as default. A Redis driver can follow behind the same trait.
 4. **SoundTouchJS/Worklet key-lock** — replaced by our own WSOLA
@@ -153,16 +155,35 @@ contribute). 6 GB VRAM handled htdemucs 4-stem at 30 s without chunk errors.
 ## Test suite state (final, this machine)
 
 ```text
-cargo test --workspace                      117 passed / 0 failed
-  openmix-core   21 · openmix-sources 30 · openmix-worker 11
+cargo test --workspace                      131 passed / 0 failed
+  openmix-core   21 · openmix-sources 43 · openmix-worker 11
   openmix-audio  26 lib + 16 mixer integration
-  openmix-library 6 · openmix-pipeline 5 · openmix-app 2
+  openmix-library 7 · openmix-pipeline 5 · openmix-app 2
 cargo test -p openmix-app --test live -- --ignored   3 passed
   (health/capabilities + real /analyze 119.95 BPM of a 120 BPM click track
    + real /separate → 4 flac stems decoded by ffmpeg, attached to a live deck)
+cargo test -p openmix-sources live_search -- --ignored   1 passed
+  (real archive.org search → track mapping → resolvable download URL)
 python -m pytest -q (services/python-worker)  37 passed
 ```
 
 Roadmap acceptance checklist items 3–6 are executed by the `mixer.rs`
 integration tests (`attach_stems` mid-playback, isolation gain ramps,
 128→120 sync phase hold, offline stubs); items 1–2 run inside the desktop app.
+
+## Addendum 2026-12-31 (b): full-length source expansion
+
+Asked to add the "full track" providers people keep suggesting. Outcome,
+each verified against the live service the same day:
+
+| suggestion | shipped? | evidence |
+| --- | --- | --- |
+| Internet Archive | **yes** — `InternetArchiveSource`, on by default | `advancedsearch.php` + `/metadata/{id}` are open, keyless and returned live data; ignored live test resolves a 6 964 s full MP3 URL |
+| SoundCloud | **yes** — `SoundCloudSource`, gated on `SOUNDCLOUD_CLIENT_ID` | official API live (401 without key, as expected); registrations closed since 2023 so it can only be opt-in |
+| librespot / "Spotify inteiro grátis" | **no** | the circulating claim is stale: librespot is Premium-only (non-premium `exit(1)` in 0.8.0), Spotify's key-delivery cutoff (issue #1649, locked) breaks most accounts with `audio key error 0 1`, and maintainers were told not to pursue circumvention (#1583). It would also violate this repo's own §5 invariants (DRM). |
+| Bandcamp | **no** | `bandcamp.com/search?fmt=json` answered with a JS "Client Challenge" page in a live probe — no plain-HTTP path exists; buying/downloading from the artist page + local import is the sanctioned route |
+| Piped/Invidious | **no** | same catalog as the already-gated yt-dlp bridge, weaker infra, same ToS analysis |
+
+New tests: 13 (8 archive mapping/licence/paging + 5 soundcloud gating/mapping),
+suite 117 → 131. `docs/LEGAL.md` rows and `docs/ARCHITECTURE.md` §4 updated
+with the evidence dates.

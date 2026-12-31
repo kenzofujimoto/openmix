@@ -18,7 +18,9 @@ every AI model to its ToS/licence status, including what we deliberately do
 ## Features
 
 - **Sources** (`openmix-sources`): your own folders, Jamendo (Creative
-  Commons, full length), Deezer (30 s previews, honest badges), opt-in yt-dlp
+  Commons, full length), Internet Archive (open search API, full length,
+  per-item licence badges), Deezer (30 s previews, honest badges), opt-in
+  SoundCloud via the official API (`SOUNDCLOUD_CLIENT_ID`), opt-in yt-dlp
   bridge (double-gated, grey-zone — off by default). One `TrackSource` trait;
   the registry fans out searches, isolates failures, de-dupes by ISRC.
 - **Analysis** (`services/python-worker` + `openmix-worker`): BPM, beat grid
@@ -53,10 +55,21 @@ every AI model to its ToS/licence status, including what we deliberately do
 # optionally python 3.13 for the analysis worker
 cargo run --release            # the desktop app
 
-cargo test --workspace         # 117 tests, offline-safe (some use ffmpeg)
+cargo test --workspace         # 131 tests, offline-safe (some use ffmpeg)
 cd services/python-worker
 python -m pytest -q            # worker maths + API (37 tests)
 ```
+
+Source gating (all optional; the app runs with none of them):
+
+| env var | effect |
+| --- | --- |
+| `OPENMIX_MUSIC_DIR` | folder scanned by the local source (defaults to `~/Music`) |
+| `JAMENDO_CLIENT_ID` | enables the Jamendo CC source ([devportal](https://devportal.jamendo.com/)) |
+| `SOUNDCLOUD_CLIENT_ID` | enables SoundCloud via the official API (legacy keys only) |
+| `OPENMIX_ALLOW_YTDLP=1` | enables the grey-zone yt-dlp bridge (URL-in, no catalog search) |
+
+Internet Archive needs no key and is always on.
 
 Live end-to-end (needs the worker running on 127.0.0.1:8765 — the app spawns
 it automatically, or start it manually):

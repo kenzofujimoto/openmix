@@ -76,7 +76,7 @@ openmix/
   Cargo.toml                 Rust workspace (6 library crates + the app)
   crates/
     openmix-core/            domain types + pure DJ math: keys, beat grid, sync (no IO)
-    openmix-sources/         TrackSource adapters (local/Deezer/Jamendo/yt-dlp) + registry
+    openmix-sources/         TrackSource adapters (local/Deezer/Jamendo/Archive/SoundCloud/yt-dlp) + registry
     openmix-worker/          typed HTTP client for the Python side
     openmix-audio/           decks, stem channels, EQ, crossfader, WSOLA, limiter, cpal
     openmix-library/         rusqlite schema, analyses, cues, crates, history, cache quota
@@ -181,14 +181,18 @@ Implemented adapters:
 | ----------------- | ----------- | ----------- | ----- |
 | `LocalFolderSource` | clean     | yes         | The user's own files; the only mainstream-catalogue path we ship |
 | `JamendoSource`   | clean       | yes         | Creative Commons, requires `client_id`, attribution mandatory |
+| `InternetArchiveSource` | clean | yes       | Public Solr search + metadata APIs, no key; per-item licence parsed from `licenseurl`, unknown items keep remix off |
 | `DeezerSource`    | clean       | 30s preview | Metadata + preview for digging/crate building |
+| `SoundCloudSource` | clean, opt-in | yes       | Official v2 API; needs a legacy `SOUNDCLOUD_CLIENT_ID` (new app signups closed 2023); non-streamable tracks filtered |
 | `YtdlpSource`     | grey, opt-in | yes (URL)  | Disabled unless `enabled: true` **and** `OPENMIX_ALLOW_YTDLP=1`; no catalog search |
-| Spotify via cookies / librespot / spotdl | **not implemented** | — | See `docs/LEGAL.md` |
+| Spotify via cookies / librespot / spotdl | **not implemented** | — | See `docs/LEGAL.md` — librespot is Premium-only and Spotify's key-delivery cutoff (issue #1649) makes it non-functional for most accounts anyway |
+| Bandcamp | **not implemented** | — | No public API; search JSON is behind a JS client challenge (verified live 2026-12-31) |
 
 `SourceRegistry::search_all` fans out to every searchable source in priority
-order (local → jamendo → deezer → grey), never lets one provider break the
-search (per-source errors are reported in `failures`, slow sources hit the
-per-source timeout), and de-duplicates by ISRC keeping the cleaner source.
+order (local → jamendo → archive → deezer → soundcloud → grey), never lets one
+provider break the search (per-source errors are reported in `failures`, slow
+sources hit the per-source timeout), and de-duplicates by ISRC keeping the
+cleaner source.
 
 ## 5. Processing pipeline (implemented, `openmix-pipeline`)
 
