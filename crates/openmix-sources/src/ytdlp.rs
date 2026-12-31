@@ -27,8 +27,6 @@ use openmix_core::types::{
 };
 use serde_json::Value;
 
-use crate::fetch::JsonFetcher;
-
 pub const YTDLP_ENV_FLAG: &str = "OPENMIX_ALLOW_YTDLP";
 
 const DISABLED_MESSAGE: &str = concat!(
@@ -223,7 +221,14 @@ impl TrackSource for YtdlpSource {
                 let format = info.get("format").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
                 Ok(StreamHandle {
                     url: url.to_string(),
-                    mime_type: if format.contains("ogg") { "audio/ogg" } else { "audio/mpeg" }.to_string(),
+                    // opus streams ship in an Ogg container (audio/webm for
+                    // webm-wrapped opus is rare via -f audioonly).
+                    mime_type: if format.contains("ogg") || format.contains("opus") {
+                        "audio/ogg"
+                    } else {
+                        "audio/mpeg"
+                    }
+                    .to_string(),
                     expires_at: None,
                     is_preview: self.previews_only,
                 })

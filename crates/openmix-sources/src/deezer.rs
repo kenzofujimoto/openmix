@@ -163,8 +163,11 @@ impl TrackSource for DeezerSource {
             .filter_map(|track| map_deezer_track(track).ok())
             .collect();
         let fetched = data.len();
-        let next_offset = if raw.get("next").and_then(Value::as_str).is_some() && fetched == limit {
-            Some(offset + fetched)
+        // Deezer only pages when it hands back a `next` url, and its pagination
+        // is index-based: the next request starts at index + limit regardless
+        // of how many rows survived the preview filter.
+        let next_offset = if raw.get("next").and_then(Value::as_str).is_some() && fetched > 0 {
+            Some(offset + limit)
         } else {
             None
         };
@@ -220,10 +223,11 @@ mod tests {
         }
     }
 
-    impl JsonFetcher for Arc<Canned> {
+    impl JsonFetcher for Canned {
         fn get_json(&self, url: &str) -> Result<Value, SourceError> {
             self.seen.lock().unwrap().push(url.to_string());
-            for (needle, result) in self.responses.lock().unwrap().iter() {
+            let responses = self.responses.lock().unwrap();
+            for (needle, result) in responses.iter() {
                 if url.contains(needle) {
                     return result.clone().map_err(|message| SourceError::new("deezer", message));
                 }

@@ -31,7 +31,7 @@ mod tests {
     fn known_instants() {
         assert_eq!(epoch_to_rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(epoch_to_rfc3339(1_780_000_000), "2026-05-28T20:26:40Z");
-        assert_eq!(epoch_to_rfc3339(951_696_000), "2000-02-29T00:00:00Z"); // leap day
+        assert_eq!(epoch_to_rfc3339(951_782_400), "2000-02-29T00:00:00Z"); // leap day
         assert_eq!(epoch_to_rfc3339(4_102_444_800), "2100-01-01T00:00:00Z");
     }
 }

@@ -5,7 +5,7 @@
 //! used with an injected `fetch`.
 
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use openmix_core::types::SourceError;
 use serde_json::Value;

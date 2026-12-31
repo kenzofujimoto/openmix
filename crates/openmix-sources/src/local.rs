@@ -410,7 +410,8 @@ mod tests {
         assert_eq!(all.total, Some(3));
         let hits = source.search(&SearchQuery { text: "TWO nested".into(), limit: None, offset: None }).unwrap();
         assert_eq!(hits.tracks.len(), 1);
-        assert_eq!(hits.tracks[0].title, "Artist - Two");
+        assert_eq!(hits.tracks[0].title, "Two");
+        assert_eq!(hits.tracks[0].artist, "Artist");
         assert_eq!(hits.tracks[0].license.kind, LicenseKind::UserOwned);
         let paging = source.search(&SearchQuery { text: "artist".into(), limit: Some(2), offset: Some(0) }).unwrap();
         assert_eq!(paging.tracks.len(), 2);

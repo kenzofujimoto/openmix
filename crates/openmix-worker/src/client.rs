@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn 503_becomes_stems_unavailable() {
+    fn status_503_becomes_stems_unavailable() {
         let mut routes = HashMap::new();
         routes.insert("/separate".to_string(), (503, r#"{"detail":"stem separation unavailable: torch not installed"}"#.to_string()));
         let error = client(routes)
@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn 422_validation_array_is_flattened() {
+    fn status_422_validation_array_is_flattened() {
         let mut routes = HashMap::new();
         routes.insert(
             "/analyze".to_string(),

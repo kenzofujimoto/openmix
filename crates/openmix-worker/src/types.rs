@@ -74,12 +74,14 @@ pub struct AnalysisResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "camelCase", skip_serializing_if = "Option::is_none")]
+#[serde(rename_all = "camelCase")]
 pub struct SeparateRequest {
     pub path: String,
     pub out_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Demucs two-stems mode: vocals + no_vocals, the fast acapella path.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub vocal_only: Option<bool>,
 }
 

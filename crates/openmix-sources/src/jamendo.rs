@@ -222,7 +222,8 @@ impl JamendoSource {
     }
 
     fn results(&self, path: &str, params: &[(&str, Option<String>)]) -> Result<Vec<Value>, SourceError> {
-        Ok(self.request(path, params)?.get("results").and_then(Value::as_array).unwrap_or_default())
+        let body = self.request(path, params)?;
+        Ok(body.get("results").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 }
 
@@ -359,7 +360,9 @@ mod tests {
         assert_eq!(track.id, "jamendo:991287");
         assert_eq!(track.duration_sec, Some(194.0));
         assert!(track.license.allows_download);
-        assert!(!track.license.allows_remix);
+        // BY-NC permits derivatives (remix) but not commercially
+        assert!(track.license.allows_remix);
+        assert_eq!(track.license.allows_commercial, Some(false));
         assert_eq!(track.attribution.unwrap(), "\"Sunrise\" by Aero — Jamendo, CC BY-NC 4.0");
     }
 

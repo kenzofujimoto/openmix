@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use openmix_core::types::{
-    parse_track_id, SearchQuery, SearchResult, SourceId, StreamHandle, TrackMetadata, TrackSource,
+    parse_track_id, SearchQuery, SourceId, StreamHandle, TrackMetadata, TrackSource,
 };
 
 pub const PRIORITY_LOCAL: i32 = 0;
@@ -32,7 +32,7 @@ pub struct SourceSearchFailure {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AggregatedSearchResult {
     pub tracks: Vec<TrackMetadata>,
     pub failures: Vec<SourceSearchFailure>,
@@ -160,7 +160,7 @@ impl SourceRegistry {
 
     /// Split a global id and return the owning source.
     pub fn resolve(&self, track_id: &str) -> Result<(std::sync::Arc<dyn TrackSource>, String), String> {
-        let (source, source_track_id) = parse_track_id(track_id)?;
+        let (source, source_track_id) = parse_track_id(track_id).map_err(|error| error.message)?;
         let registered = self
             .get(&source)
             .ok_or_else(|| format!("No registered source for track id: {track_id}"))?;
@@ -185,7 +185,7 @@ impl SourceRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openmix_core::types::{SourceCapabilities, SourceError};
+    use openmix_core::types::{SearchResult, SourceCapabilities, SourceError};
 
     struct Stub {
         id: String,
