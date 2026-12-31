@@ -20,7 +20,8 @@ This is a design document, not legal advice. Anything marked **grey** or
 | Piped / Invidious instances | **not implemented** | Third-party YouTube front-ends with no terms granting download rights; unstable and the same infringement analysis as YouTube applies. | — |
 | DRM-protected files, Widevine/FairPlay paths | **out of scope** | Anti-circumvention (DMCA §1201 and EU/BR equivalents). Not to be attempted in this codebase. | — |
 
-Rate limits: every provider goes through `packages/*/src/http.ts`, which retries
+Rate limits: every provider goes through the injected JSON transport
+(`openmix-sources/src/fetch.rs`), which retries
 once on `429`/`5xx` and honours `Retry-After`. Do not add parallel prefetch loops
 against Deezer/Jamendo/Last.fm; keep the fetch budget at user-action speed.
 

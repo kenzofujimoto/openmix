@@ -1,96 +1,168 @@
 # Delivery roadmap
 
 Status legend: `[x]` implemented and tested · `[~]` partial · `[ ]` not started.
-Every step ends with `npm run typecheck && npm test` green.
+
+**2026-12-31 pivot:** the brief changed from Electron/Web Audio/TypeScript to
+**Rust**. Steps 1–3 shipped first in TypeScript (green, in git history:
+197 vitest + 5 live + 37 pytest), and were then ported 1:1 to Rust crates with
+their test suites; the Python worker (step 3) is unchanged by the pivot. Steps
+4–8 were built directly in Rust. Every step ends with `cargo test` green.
 
 ## [x] 1. Structure and architecture decisions
-- npm workspaces monorepo, strict TypeScript, single Vitest config with coverage
-  thresholds (90% statements/functions/lines, 85% branches).
-- `@openmix/core` holds every domain type plus the pure DJ math, with no IO and no
-  dependencies, so the tricky parts are testable in milliseconds.
-- `docs/ARCHITECTURE.md`: three-process model (Electron main / renderer audio
-  graph / Python worker), cache layout, pipeline state machine, audio graph,
-  SQLite draft, dependency direction.
-- `docs/LEGAL.md`: source-by-source ToS analysis and the grey-zone invariants.
+- Cargo workspace, six library crates + one app; `openmix-core` holds every
+  domain type plus the pure DJ math with no IO, so the tricky parts are
+  testable in milliseconds (this principle survived both languages).
+- `docs/ARCHITECTURE.md`: native process model (one Rust process + optional
+  Python worker), audio graph, cache layout, pipeline state machine, SQLite
+  schema. `docs/LEGAL.md`: source-by-source ToS/licence matrix.
 
 ## [x] 2. TrackSource abstraction + concrete providers
-- `TrackSource` (`search` / `getMetadata` / `getStreamUrl`), honest
-  `capabilities`, global `"<source>:<id>"` track ids, `license` on every track,
-  expiring signed URLs.
-- Implemented: `LocalFolderSource`, `JamendoSource`, `DeezerSource`,
+- `TrackSource` (`search`/`get_metadata`/`get_stream_url`), honest
+  `capabilities`, global `"<source>:<id>"` ids, `license` on every track,
+  expiring signed URLs (`parse_signed_expiry`, live-verified on Deezer).
+- Implemented: `LocalFolderSource`, `DeezerSource`, `JamendoSource`,
   `YtdlpSource` (opt-in grey bridge, no catalog search).
-- `SourceRegistry`: priority-ordered fan-out, per-source timeout, abort handling,
-  `failures` reporting, ISRC de-duplication.
-- Deliberate deviation from the brief: no Spotify-cookie player, no librespot
-  catalogue streaming, no SpotDL, no Piped. Reasons and the legal alternatives are
-  in `docs/LEGAL.md`. Mainstream catalogue playback is supported through the user's
-  own files, which is the tier that actually works reliably.
+- `SourceRegistry`: priority-ordered fan-out on threads, per-source timeout,
+  ISRC de-duplication, failure reporting.
+- Deliberate deviations (unchanged): no Spotify-cookie player, no librespot
+  catalogue streaming, no SpotDL, no Piped, no DRM paths — `docs/LEGAL.md`.
 
-## [~] 3. Python analysis worker + Node client
-- **Done:** `services/python-worker` FastAPI app on 127.0.0.1 only (`/healthz`,
-  `/capabilities`, `/analyze`, `/separate`), numpy-only baseline (ffmpeg decode →
-  spectral flux onsets → autocorrelation + parabolic peak refinement + least-squares
-  beat-grid fit → chroma/Krumhansl key with Camelot codes), plus
-  `@openmix/analysis-worker` as the typed client (`WorkerUnavailableError` vs
-  `StemsUnavailableError`, so the pipeline can distinguish "worker down" from
-  "no model") and `toBeatGrid()` feeding `@openmix/core`'s grid maths.
-- **Verified:** 37 pytest tests (including a live uvicorn server over HTTP) and
-  `live/worker.live.test.ts`, which spawns the real worker, generates an 8 s click
-  track with real ffmpeg and asserts BPM/beat spacing through the TS client.
-  Measured accuracy on synthetic 8 s click tracks: 90→90.01, 120→120.05,
-  128→128.00, 150→149.99 BPM with no phase drift.
-- **Blocked on your approval:** the stem tier. `stems.py` imports demucs lazily and
-  `/capabilities` reports `stems: false` with reasons, so `/separate` returns 503 and
-  the pipeline degrades — that path is tested. Enabling real separation needs
-  `pip install -r requirements-stems.txt` (demucs + the matching torchaudio wheel)
-  on a venv; the machine has an RTX 3050 6 GB and torch already, but not torchaudio.
-- Still to do here: `essentia`/`madmom` remain optional (licence gated), and the
-  anticipatory-trigger wiring arrives with step 8.
+## [x] 3. Python analysis worker + typed clients
+- `services/python-worker` FastAPI on 127.0.0.1 only (`/healthz`,
+  `/capabilities`, `/analyze`, `/separate`); numpy-only baseline (ffmpeg decode
+  → spectral-flux onsets → autocorrelation + parabolic refinement +
+  least-squares grid fit → chroma/Krumhansl key with Camelot codes). Measured:
+  90→90.01, 120→120.05, 128→128.00, 150→149.99 BPM, no phase drift.
+- Clients for both worlds remain honest: the TS client stayed in git history;
+  `openmix-worker` is the Rust typed client (`WorkerErrorKind::Unavailable` vs
+  `StemsUnavailable` → the pipeline degrades instead of throwing).
+- Stems tier now installed: project venv with torch/torchaudio 2.9.1+cu126
+  (CUDA visible on the RTX 3050) + demucs 4.1.0. One real-behaviour fix landed
+  here: two-stems mode is a flag on `htdemucs`, there is no `htdemucs_2`
+  checkpoint (`stems.py` had that wrong before any GPU run).
+- `bench_stems.py` runs the acceptance benchmark (4-stem + vocals-only on GPU,
+  htdemucs on CPU, spectral quality proxies); results recorded below.
 
-## [ ] 4. AudioEngine: 2 decks, crossfader, EQ, stem channels
-- `AudioEngine` class: deck graph (4 stem buffers + full mix → per-stem `GainNode`
-  → 3-band `BiquadFilter` EQ → deck gain → crossfader → master limiter).
-- `mute`/`solo` per stem, 8 hot cues, 4/8/16-beat loop rolls, editable beat grid,
-  pitch fader ±8 % with key-lock (SoundTouchJS in an `AudioWorklet`).
-- Sync buttons wired to `computeTempoSync` + `computePhaseOffset` from `@openmix/core`.
-- Pure logic (graph shape, gain tables, loop/cue math, limiter headroom) unit-tested;
-  real playback verified manually in the app.
+## [x] 4. Audio engine (Rust) — decks, crossfader, EQ, stem channels
+- `openmix-audio::AudioEngine`: 4 stem channels + full mix → per-stem gains →
+  3-band RBJ biquad EQ → fader/mute → crossfader → master soft limiter → tanh
+  soft-clip → master gain → cpal callback. First compile+test run fixed three
+  real DSP bugs: HighShelf reused the LowShelf denominator (curve plateaued at
+  half gain), the soft-clip normalisation tripled quiet signal, and the limiter
+  readout returned negative dB.
+- 8 hot cues (CDJ pad semantics), 1/2/4/8/16-beat grid-quantised loops with
+  roll and exit-resume, editable beat grid that preserves musical position.
+- Pitch ±8 % with key-lock — **WSOLA implemented in this repo**
+  (`stretch.rs`) instead of SoundTouchJS; key-lock-off is a linear resample
+  (vinyl). The first GPU-era test run exposed two classic WSOLA traps, both
+  fixed with evidence: overlap windows must be weighted-normalised (plain hann
+  at hop/4 sums to 2.0 → +6 dB passthrough) and correlation ties on pure tones
+  must break toward the nominal position, not the extreme of the seek window
+  (measured: passthrough RMS ratio 1.000; 440 Hz stays 440 Hz at ±8 % tempo).
+- Sync wired to `compute_tempo_sync` + `compute_phase_offset`; monitor bus is
+  pre-fader like hardware cueing.
 
-## [ ] 5. Waveform cache
-- ffmpeg peak extraction (`astats`/`aresample` → min/max per column) into
-  `~/.openmix/waveforms/<trackid>.json`, plus a `ffmpeg.wasm` fallback path when the
-  binary is missing, and Colour/energy rendering for two synced decks.
+## [x] 5. Waveform cache
+- `compute_peaks` (min/max/rms per column) from decoded buffers; the pipeline
+  `waveform` job writes `~/.openmix/waveforms/<slug>.json`; library table +
+  LRU quota eviction (`enforce_waveform_quota`) do the bookkeeping.
+- Deferred: the ffmpeg.wasm-style no-binary fallback — the native app already
+  degrades by rendering the plain peak-less placeholder; noted under deviations.
 
-## [ ] 6. React UI
-- Library/search view with source badges, licence column and attribution.
-- Deck view: dual waveform, beat grid overlay, cue pads, stem strip with
-  isolate-vocal, mixer with crossfader, VU and master limiter meter.
-- Camelot compatibility indicator between decks (8A↔8B, 8A↔7A/9A, +7 boost).
-- Keyboard mapping + MIDI/controller mapping (WebMIDI) for cue/pads/sync.
+## [x] 6. egui desktop UI (replaces the React/Electron UI)
+- Library/search view: source-merged results with licence column and
+  attribution text; load-to-A/B buttons.
+- Deck view: waveform with beat-grid overlay + playhead, cue pads (left
+  trigger, right-click clear), loop row, stem strip with mute/solo and
+  one-tap acapella/instrumental, EQ, pitch slider + key-lock, sync button.
+- Mixer: crossfader + curve select, master dB, A/B/master meters, limiter
+  reduction readout. Camelot compatibility badge between decks
+  (same/relative/adjacent/+7, red on clash).
+- Deferred: MIDI controller mapping (needs `midir`; UI hooks ready) and
+  crate-management widgets (backend in `openmix-library` is complete).
 
-## [ ] 7. Library persistence
-- `better-sqlite3` schema and migrations from `docs/ARCHITECTURE.md` §6, crates,
-  play history with mixed-in links, waveform/stem cache bookkeeping, LRU disk quota.
+## [x] 7. Library persistence (rusqlite, bundled SQLite)
+- Schema migrated per `docs/ARCHITECTURE.md` §7: tracks, analyses, stem_sets +
+  stems, cues, waveforms, crates, play history (with mixed-in links), jobs.
+- WAL mode; waveform LRU quota returns paths for unlinking.
 
-## [ ] 8. End-to-end pipeline and acceptance
-- `trackId → fetch → loudnorm → analyze → separate → ready` with a resumable queue,
-  progress events over IPC, and the three stem layers (offline / anticipatory on
-  deck load / real-time fallback).
-- Acceptance run to record evidence:
+## [x] 8. End-to-end pipeline
+- `fetch → loudnorm → analyze → separate → waveform` as a resumable SQLite
+  queue (`QueuePort`), priority-ordered, idempotent enqueue, stale-`running`
+  crash recovery, progress events consumed by the UI thread.
+- Three stem layers in place: offline at import, anticipatory
+  (`prefetch_stems`, priority 5) on deck load, and full-mix fallback when
+  `/separate` answers 503 — the job records `skipped`, decks keep playing.
+- Acceptance checklist to run in the app (recorded as evidence):
   1. Jamendo search returns playable CC tracks with licences shown.
-  2. Import a local MP3 → BPM/key/beat grid appear within seconds; playback starts
-     immediately, before analysis finishes.
-  3. Loading a second deck's track triggers anticipatory separation; the stem strip
-     enables itself mid-countdown without a click.
-  4. Vocal isolate on deck B over deck A: no dropout, A/B toggle within one frame.
-  5. Sync + key-lock pitch test: 128 → 122 BPM stays in key, and `computePhaseOffset`
-     lines beats up within a beat.
-  6. Stems disabled (no GPU, `--no-worker`): everything else still works.
+  2. Import a local MP3 → playback starts before analysis finishes; BPM/key
+     land within seconds.
+  3. Deck-load triggers anticipatory separation; the stem strip enables itself
+     without a click (`stems ready` status + `attach_stems` mid-playback,
+     covered by the integration test of the same name).
+  4. Vocal isolate over a playing deck: gain ramps only, toggles inside one
+     render quantum (tested: isolation changes rendered tone energy).
+  5. 128→120 BPM sync stays in key (key-lock on) and `compute_phase_offset`
+     lines beats up (tested: phase held across 2 s of rendered audio).
+  6. Worker absent (`--no-worker`/no venv): search, play, mix, cues, loops all
+     still work (tested by the offline stub paths).
 
 ## Known deviations from the brief
-1. **Mainstream catalogue without a subscription** — not implemented as specified.
-   The shipped answer is own-files + Jamendo/Deezer previews + the opt-in yt-dlp
-   bridge; `docs/LEGAL.md` explains the boundary.
-2. **BullMQ** — needs Redis, which is a heavy requirement for a desktop app. Plan is
-   a `QueuePort` with a SQLite driver by default and BullMQ when `REDIS_URL` exists.
-3. **Rekordbox/Serato cloning** — UX reference only; no assets, formats or code reuse.
+1. **Rust, not Electron** (user decision 2026-12-31): one native process;
+   egui UI; cpal audio; rusqlite. The TS workspace is retired to git history.
+2. **Mainstream catalogue without a subscription** — not implemented as
+   specified. The shipped answer is own-files + Jamendo/Deezer previews + the
+   opt-in yt-dlp bridge; `docs/LEGAL.md` explains the boundary.
+3. **BullMQ** — needs Redis; shipped the planned `QueuePort` with the SQLite
+   driver as default. A Redis driver can follow behind the same trait.
+4. **SoundTouchJS/Worklet key-lock** — replaced by our own WSOLA
+   (`stretch.rs`), which is unit-tested on synthetic audio; the browser
+   fallback (`preservesPitch`) no longer applies post-Electron.
+5. **WebMIDI controller mapping** — deferred to v1.1; everything else in the
+   step-6 UI list shipped in egui (React itself dropped with the pivot).
+6. **Rekordbox/Serato cloning** — UX reference only; no assets, formats or
+   code reuse (Mixxx consulted as behaviour reference only, no GPL code).
+
+## Stem benchmark results (RTX 3050 6 GB, 30 s synthetic mix, htdemucs)
+
+`bench_stems.py`, 2026-12-31, full pass against the venv worker:
+
+| measurement | value |
+| --- | --- |
+| /analyze (BPM+key, worker cold fixtures) | **0.33 s**, 120.00 BPM, key 8A |
+| /separate 4-stem, CUDA | **6.8 s** → vocals, drums, bass, other |
+| /separate two-stems vocals, CUDA | **5.0 s** → vocals, no_vocals |
+| /separate 4-stem, CPU-only (`CUDA_VISIBLE_DEVICES=-1`) | **29.1 s** |
+| GPU speed-up | ≈ 4.3× |
+
+Quality proxies (band energy per stem, share of that stem's spectrum):
+
+| stem | 20–150 Hz | 400–700 Hz | 6–16 kHz |
+| --- | --- | --- | --- |
+| vocals | 0.022 | 0.096 | 0.140 |
+| drums | 0.040 | 0.030 | 0.324 |
+| bass | 0.104 | 0.143 | 0.004 |
+| other | 0.024 | 0.096 | 0.028 |
+
+The fixture put bass energy at 55/110 Hz, melody at 110–330 Hz, vibrato tone at
+~523 Hz and a 4 Hz-modulated noise hat up top; the splits above are consistent
+with that source assignment (bass keeps the low band, drums keep the air band,
+`no_vocals` in two-stems mode holds the 110 Hz peak the melody/vibraphone
+contribute). 6 GB VRAM handled htdemucs 4-stem at 30 s without chunk errors.
+
+## Test suite state (final, this machine)
+
+```text
+cargo test --workspace                      117 passed / 0 failed
+  openmix-core   21 · openmix-sources 30 · openmix-worker 11
+  openmix-audio  26 lib + 16 mixer integration
+  openmix-library 6 · openmix-pipeline 5 · openmix-app 2
+cargo test -p openmix-app --test live -- --ignored   3 passed
+  (health/capabilities + real /analyze 119.95 BPM of a 120 BPM click track
+   + real /separate → 4 flac stems decoded by ffmpeg, attached to a live deck)
+python -m pytest -q (services/python-worker)  37 passed
+```
+
+Roadmap acceptance checklist items 3–6 are executed by the `mixer.rs`
+integration tests (`attach_stems` mid-playback, isolation gain ramps,
+128→120 sync phase hold, offline stubs); items 1–2 run inside the desktop app.

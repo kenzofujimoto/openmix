@@ -10,117 +10,101 @@ source and every AI model to its terms-of-service and licence status.
 
 ## 1. Process model
 
-Three processes, one responsibility each. Audio never crosses a process boundary
-except through files or localhost HTTP.
+**Rust rewrite (2026-12-31): the app is one native process, not Electron.**
+The user brief was updated from "Electron + Web Audio" to "Rust, not Electron",
+so `apps/openmix-app` is an egui/eframe application, the audio engine is the
+`openmix-audio` crate (cpal + hand-rolled mixer), and the former TypeScript
+packages were ported 1:1 (`core → openmix-core`, `sources → openmix-sources`,
+`analysis-worker → openmix-worker`). The Python ML worker is the only sidecar —
+demucs/torch are a Python ecosystem, and keeping them out-of-process means the
+app degrades to "no stems" when absent instead of failing to start.
 
 ```mermaid
 flowchart LR
-  subgraph Renderer["Renderer (Chromium, React)"]
-    UI["Decks, waveforms, mixer"]
-    AE["AudioEngine<br/>Web Audio graph"]
+  subgraph App["openmix-app (one native Rust process)"]
+    UI["egui UI<br/>decks, waveforms, mixer"]
+    AE["openmix-audio<br/>cpal callback: decks -> EQ -> xfade -> limiter"]
+    SRC["openmix-sources<br/>TrackSource adapters + registry"]
+    LIB["openmix-library<br/>rusqlite (bundled SQLite)"]
+    PIPE["openmix-pipeline<br/>resumable job queue + cache"]
     UI --> AE
-  end
-
-  subgraph Main["Electron main (Node)"]
-    SRC["SourceRegistry<br/>TrackSource adapters"]
-    LIB["LibraryStore<br/>better-sqlite3"]
-    PIPE["Pipeline<br/>job queue + cache"]
-    IPC["IPC layer<br/>typed channels"]
     PIPE --> SRC
     PIPE --> LIB
-    IPC --> SRC
-    IPC --> LIB
-    IPC --> PIPE
   end
 
-  subgraph Worker["Python analysis worker (localhost HTTP)"]
-    AN["Analysis<br/>BPM / key / beats"]
-    ST["Separation<br/>stems + vocal isolate"]
+  subgraph Worker["Python analysis worker (localhost HTTP, optional)"]
+    AN["Analysis: BPM / key / beats (numpy)"]
+    ST["Separation: demucs stems + vocal isolate"]
   end
 
-  AE -->|"load /seek/sync commands"| IPC
-  IPC -->|"stream + stem paths"| AE
-  PIPE --> AN
-  PIPE --> ST
-  Renderer <--"IPC (contextBridge)"--> Main
+  PIPE -->|"POST /analyze"| AN
+  PIPE -->|"POST /separate"| ST
 ```
 
-Why this split:
+Why this shape:
 
-- **Renderer owns the audio graph.** Web Audio is sample-accurate and lives where
-  the `AudioContext` is. Doing mixing in the main process would mean shipping a
-  second audio engine (and losing `AudioWorklet`).
-- **Main owns everything privileged**: network to music providers (CORS-free),
-  SQLite, the filesystem cache, spawning `ffmpeg` and the Python worker. The
-  renderer reaches it only through typed IPC with a `contextBridge` preload —
-  `nodeIntegration: false`, `contextIsolation: true`.
-- **Python worker owns ML inference.** Demucs/Stem Fission/onnxruntime are a
-  Python ecosystem. Keeping it behind localhost HTTP means the app degrades to
-  "no stems" when the worker is absent instead of failing to start.
+- **One audio thread, zero IPC.** The cpal callback renders the same graph the
+  unit tests render offline (`AudioEngine::process_block`), so what is tested is
+  what plays. Web Audio's `preservesPitch` is replaced by the crate's own WSOLA
+  time-stretcher, which is unit-tested on real samples (key measured before and
+  after tempo change).
+- **Background threads instead of processes.** Loader (network + ffmpeg decode)
+  and pipeline (queue draining) run on their own threads talking to the UI over
+  `std::sync::mpsc`; the engine/library sit behind `Arc<Mutex<…>>` because all
+  UI operations are quick field writes, not blocking IO.
+- **Python worker owns ML inference only.** Same localhost HTTP contract as
+  before (unchanged, see §3) — the Rust `openmix-worker` client mirrors it.
 
-Tauri was rejected for v1: OpenMix needs Node subprocess management, `better-sqlite3`,
-and BullMQ-style queueing in the app shell, and Electron gives that without a Rust sidecar.
-Tauri stays a documented later option (the `TrackSource`, `Pipeline` and `AudioEngine`
-packages are framework-free and would move unchanged).
+The Electron/Web Audio design lives in git history (commits `7747de4`–`e2a0fcb`,
+including the abandoned `packages/audio-engine` TS port).
 
-### 1.1 Audio delivery to the renderer (verified constraint)
+### 1.1 Audio delivery (simplified by the rewrite)
 
-`file://` URLs are **not** readable by the audio graph: Node's `fetch` rejects them
-("not implemented") and a hardened Electron renderer (`contextIsolation`, no
-`webSecurity` escape hatch) blocks them too. So the main process exposes one scheme
-for all playback:
-
-```
-openmix-audio://<trackId>?kind=source|stem:<name>|normalised
-```
-
-handled by `protocol.handle('openmix-audio', …)` in the main process, which resolves
-the track id through `SourceRegistry`/cache, streams **with byte-range support**
-(seek and loop-roll need partial reads), validates the id against the library
-(never a raw path from the renderer), and applies `StreamHandle.expiresAt` to
-re-resolve stale provider URLs. `getStreamUrl()` therefore returns a *provider*
-URL (`https:` or `file:`) that only the main process consumes; the renderer always
-gets an `openmix-audio://` URL. Stem WAVs are served from disk the same way, which
-is what makes per-stem `GainNode` mixing possible without shipping PCM through IPC.
+The Electron build needed a custom `openmix-audio://` protocol because a
+hardened renderer cannot read `file://` and Node `fetch` rejects it. A native
+Rust process reads files directly: `openmix-audio::decode` shells out to the
+user's `ffmpeg` for any container (mp3/aac/ogg/flac/wav — same binary the
+worker and loudnorm step already use) and hands the `AudioBuffer` to the deck.
+Provider URLs (`https://…` previews) are fetched by the loader thread into the
+disk cache first, so seeking never waits on the network. `StreamHandle::expires_at`
+(signed Deezer URLs) is still honoured: a stale cached URL re-resolves.
 
 ## 2. Repository layout
 
 ```
 openmix/
-  package.json               npm workspaces root (test, typecheck)
-  tsconfig.json              one strict TS config for all packages
-  vitest.config.ts           test + coverage thresholds (90% lib / 80% comp)
-  docs/
-    ARCHITECTURE.md          this file
-    LEGAL.md                 ToS / licence matrix, grey-zone boundaries
-    ROADMAP.md               step-by-step delivery status
-  packages/
-    core/                    @openmix/core      domain types + pure DJ math (no IO)
-    sources/                 @openmix/sources   TrackSource adapters + registry
-    analysis-worker/         @openmix/analysis-worker  HTTP client for the Python side [done]
-    library/                 @openmix/library    SQLite schema, crates, play history  [planned]
-    pipeline/                @openmix/pipeline   job queue: fetch -> normalize -> analyze -> stems [planned]
-    audio-engine/            @openmix/audio-engine  decks, stems, EQ, sync, limiter   [planned]
+  Cargo.toml                 Rust workspace (6 library crates + the app)
+  crates/
+    openmix-core/            domain types + pure DJ math: keys, beat grid, sync (no IO)
+    openmix-sources/         TrackSource adapters (local/Deezer/Jamendo/yt-dlp) + registry
+    openmix-worker/          typed HTTP client for the Python side
+    openmix-audio/           decks, stem channels, EQ, crossfader, WSOLA, limiter, cpal
+    openmix-library/         rusqlite schema, analyses, cues, crates, history, cache quota
+    openmix-pipeline/        resumable job queue: fetch -> loudnorm -> analyze -> separate
   services/
-    python-worker/           FastAPI + numpy baseline + demucs backend (lazy) [baseline done]
+    python-worker/           FastAPI + numpy baseline + demucs backend (lazy) [done]
   apps/
-    desktop/                 Electron shell + React UI (decks, library, mixer) [planned]
-  live/                      live tests: real Deezer, real ffmpeg, spawned Python worker
+    openmix-app/             egui desktop UI driving everything above (the only binary)
+  docs/                      ARCHITECTURE.md · LEGAL.md · ROADMAP.md
 ```
 
-Run them separately: `npm test` (offline, only local ffmpeg/ffprobe), `npm run test:live`
-(network + spawned Python worker), `python -m pytest` inside `services/python-worker`.
+Test commands: `cargo test` (offline; some tests use local ffmpeg/ffprobe),
+`python -m pytest` inside `services/python-worker`, and
+`.venv/Scripts/python bench_stems.py` there for the GPU stem benchmark. The
+TypeScript workspace and its `live/` tests were retired with the Rust port —
+they remain in git history.
 
-Dependency direction is one-way: `apps -> packages/*`, `sources|pipeline -> core`,
-`core -> nothing`. `core` has zero runtime dependencies, which is what makes the
-DJ math (beat grid, Camelot, sync) unit-testable in milliseconds.
+Dependency direction is one-way: `app -> pipeline|audio|library|sources -> core`,
+`core -> nothing`. `openmix-core` has zero runtime dependencies beyond serde,
+which is what keeps the DJ math (beat grid, Camelot, sync) unit-testable in
+milliseconds — the same property the TS `core` package had.
 
 ## 3. Analysis worker contract (step 3, baseline implemented)
 
 `services/python-worker` is a FastAPI app bound to **127.0.0.1 only** (`__main__.py`
-refuses any other host) and is spawned by the Electron main process on a free port.
-It is stateless per request: a crash cannot corrupt the library, and the app stays
-usable without it.
+refuses any other host) and is spawned by `openmix-app` on port 8765 when the
+project venv exists. It is stateless per request: a crash cannot corrupt the
+library, and the app stays usable without it.
 
 | Endpoint | Behaviour |
 | --- | --- |
@@ -160,7 +144,7 @@ while playback continues. Enabling it means installing `demucs` + `torchaudio`
 
 ## 4. TrackSource layer (implemented)
 
-One interface, any provider (`packages/core/src/types.ts`):
+One trait, any provider (`openmix-core::types::TrackSource`):
 
 ```ts
 interface TrackSource {
@@ -175,19 +159,21 @@ interface TrackSource {
 
 Rules the whole app relies on:
 
-- **Global track ids** are `"<source>:<sourceTrackId>"` (`makeTrackId` /
-  `parseTrackId`). Only the first colon splits, so Windows paths (`local:C:\...`)
-  survive. Every table, cache key and IPC message stores the global id.
-- **`capabilities` are honest.** A preview-only source sets `previewsOnly: true`
-  and `TrackMetadata.isPreview: true`; the UI must show a "30s preview" badge and
-  must not offer it as a full deck track.
-- **`license` travels with the track.** `allowsRemix` is the flag that decides
+- **Global track ids** are `"{source}:{source_track_id}"` (`make_track_id` /
+  `parse_track_id`). Only the first colon splits, so Windows paths
+  (`local:C:\...`) survive. Every table, cache key and queue row stores the
+  global id; cache file names go through `slugify`.
+- **`capabilities` are honest.** A preview-only source sets `previews_only` and
+  `is_preview`; the UI must show a "30s preview" badge and must not offer it as
+  a full deck track.
+- **`license` travels with the track.** `allows_remix` is the flag that decides
   whether publishing an extracted acapella is permitted; it is surfaced in the UI.
-- **Signed URLs expire.** `StreamHandle.expiresAt` lets the pipeline re-resolve
-  instead of caching a dead URL (Deezer previews do expire — `parseSignedExpiry`
-  reads the `hdnea=...exp=` claim).
-- **Providers are IO-injected.** `fetch`, `sleep`, and the yt-dlp runner come from
-  options, so tests never hit the network and never spawn a binary.
+- **Signed URLs expire.** `StreamHandle::expires_at` lets the pipeline re-resolve
+  instead of caching a dead URL (Deezer previews do expire — `parse_signed_expiry`
+  reads the `hdnea=...exp=` claim, live-verified 2026-12-31).
+- **Providers are IO-injected.** the JSON transport (`JsonFetcher`) and the
+  yt-dlp runner (`CommandRunner`) are traits, so unit tests never hit the
+  network and never spawn a binary.
 
 Implemented adapters:
 
@@ -199,12 +185,12 @@ Implemented adapters:
 | `YtdlpSource`     | grey, opt-in | yes (URL)  | Disabled unless `enabled: true` **and** `OPENMIX_ALLOW_YTDLP=1`; no catalog search |
 | Spotify via cookies / librespot / spotdl | **not implemented** | — | See `docs/LEGAL.md` |
 
-`SourceRegistry.searchAll` fans out to every searchable source in priority order
-(local → jamendo → deezer → grey), never lets one provider break the search
-(per-source errors are reported in `failures`), de-duplicates by ISRC keeping the
-cleaner source, and supports caller aborts plus a per-source timeout.
+`SourceRegistry::search_all` fans out to every searchable source in priority
+order (local → jamendo → deezer → grey), never lets one provider break the
+search (per-source errors are reported in `failures`, slow sources hit the
+per-source timeout), and de-duplicates by ISRC keeping the cleaner source.
 
-## 5. Processing pipeline (planned, step 3 remainder)
+## 5. Processing pipeline (implemented, `openmix-pipeline`)
 
 State machine per track, driven by a queue and persisted in SQLite so a crash
 resumes instead of restarting:
@@ -257,62 +243,92 @@ model, lower quality, may run only for the vocal stem; nothing usable →
 `getStems()` returns `null`, the stem strip renders disabled with an explanation,
 and playback of the full mix continues. Playback never waits on analysis.
 
-Internal stem API (implemented in step 4):
+Stem access from the UI is two calls (implemented): the library stores the set
+(`stem_sets`/`stems` rows) and the app decodes the files into `AudioBuffer`s,
+then `Deck::attach_stems` swaps the deck into stem mode at the exact playhead:
 
-```ts
-getStems(trackId: string, mode: 'offline' | 'realtime' | 'preview'): Promise<StemSet | null>
-// StemSet = { vocals: stem, drums: stem, bass: stem, other: stem }  (4 × 48 kHz)
+```rust
+// openmix-pipeline
+fn prefetch_stems(&self, track_id: &str) -> Result<i64, rusqlite::Error>; // anticipatory, priority 5
+// openmix-library
+fn stem_set(&self, track_id: &str) -> Result<Option<(i64, String, Vec<(String, String, f64)>)>, rusqlite::Error>;
+// openmix-audio
+fn attach_stems(&mut self, stems: HashMap<StemName, AudioBuffer>) -> Result<(), String>;
 ```
 
-## 6. Audio engine (planned, step 4)
+No `getStems() -> null` ambiguity: an absent stem set is simply no row, the
+deck keeps its full-mix channel, and the UI renders the strip disabled with the
+skip reason recorded on the job.
 
-Per deck, four stem sources + full mix, all feeding the deck's channel strip:
+## 6. Audio engine (`openmix-audio`, implemented)
+
+Per deck, four stem sources + full mix, all feeding the deck's channel strip —
+the same graph the Electron design specified, now as plain Rust:
 
 ```mermaid
 flowchart LR
-  SV["stem: vocals"] --> GV[Gain] --> EQV["EQ high/mid/low"] --> GC[Deck gain]
-  SD["stem: drums"]   --> GD[Gain] --> EQD[EQ] --> GC
-  SB["stem: bass"]    --> GB[Gain] --> EQB[EQ] --> GC
-  SO["stem: other"]   --> GO[Gain] --> EQO[EQ] --> GC
-  GC --> XF["crossfader curve"] --> LIM["master soft limiter"] --> OUT[AudioContext.destination]
+  SV["stem: vocals"] --> GV[gain] --> SUM[sum]
+  SD["stem: drums"] --> GD[gain] --> SUM
+  SB["stem: bass"] --> GB[gain] --> SUM
+  SO["stem: other"] --> GO[gain] --> SUM
+  SUM --> EQ["low-shelf -> peaking -> high-shelf (RBJ biquads)"] --> FADER["fader x mute"] --> XF["crossfader curve"]
+  XF --> LIM["master soft limiter"] --> CLIP["tanh soft-clip"] --> OUT["master gain -> cpal"]
+  SUM -. "pre-fader cue tap" .-> MON["monitor bus"]
 ```
 
-- Each stem is its own `AudioBufferSourceNode` + `GainNode`, started with an
-  identical `time`/`offset`, so mute/solo is a gain ramp and never a seek.
-- EQ: three cascaded `BiquadFilterNode`s (low-shelf, peaking, high-shelf).
-- Tempo/key: `playbackRate` with key-lock needs real time-stretch —
-  SoundTouchJS in an `AudioWorklet` (RubberBand wasm is the evaluated alternative).
-  Pitch fader ±8 % by default.
-- Master: `DynamicsCompressorNode` as a soft limiter plus a look-ahead gain trim
-  to keep the sum from clipping.
-- Beat sync uses `@openmix/core` math (`computeTempoSync`, `computePhaseOffset`)
-  for the numbers, then applies them by setting `playbackRate` and nudging the
-  deck position so the beats align at the next bar boundary.
+- Each stem is read from one `AudioBuffer` per channel; mute/solo/isolation are
+  per-block gain ramps, never a seek — the acapella/instrumental toggle lands
+  within one render quantum.
+- EQ: three cascaded biquads (120 Hz shelf, 1 kHz peaking Q0.7, 4.5 kHz shelf);
+  knob law maps [-1,1] -> [-60,+6] dB so the kill position is a true kill.
+- Tempo/key: `rate = 1 + pitch/100`, clamped to +/- 8 %. Key-lock ON runs the
+  stream through **WSOLA** (`stretch.rs`) — tempo follows, pitch measured
+  constant in the tests; key-lock OFF is a linear resample (vinyl: pitch
+  follows tempo). This replaces SoundTouchJS/AudioWorklet from the Electron
+  plan: the stretcher is our own code, unit-tested on synthetic tones and
+  click tracks.
+- Loops are grid-quantised (`set_loop_beats(1|2|4|8|16)`), wrap in the read
+  path with stream resets, roll via `retrigger_loop`, exit resumes at the loop
+  end like Rekordbox. 8 hot cue slots, quantised on set.
+- Master: soft-knee limiter (threshold -1 dBFS, knee 6 dB, ratio 12, attack
+  3 ms, release 150 ms) then a tanh soft-clip curve so hot mixes breathe
+  instead of clipping; `master_peak()` and `limiter_reduction_db()` feed the
+  UI meters.
+- Beat sync uses `openmix-core` maths: `compute_tempo_sync` sets the follower
+  pitch fader, `compute_phase_offset` then nudges its position — `sync_deck()`
+  returns a `SyncReport` the UI shows. `tests/mixer.rs` locks it to rendered
+  audio: a 120 BPM follower matches a 128 BPM leader (+6.67 %) and the beat
+  phases stay aligned across 2 s of real output.
 
-## 7. Data model draft (step 7)
+## 7. Data model (implemented, `openmix-library`)
+
+The v1 migration ships this schema (slight growth from the original draft:
+`progress`/`payload` on jobs, `key_strength`/`alternatives` on analyses):
 
 ```
 tracks(id PK, source, source_track_id, title, artist, album, duration_sec,
        artwork_url, isrc, license_kind, license_name, license_url,
        allows_remix, is_preview, source_url, attribution, added_at)
-analyses(track_id FK, bpm, key_camelot, key_organic, beat_anchor_sec,
-         beats_per_bar, confidence, analyzed_at, analyzer_version)
-stem_sets(track_id FK, model, sample_rate, created_at, ready)
+analyses(track_id FK, bpm, key_camelot, key_organic, key_strength, beat_anchor_sec,
+         beats_per_bar, confidence, analyzed_at, analyzer_version, alternatives)
+stem_sets(id PK, track_id FK, model, sample_rate, created_at, ready)
 stems(stem_set_id FK, name, path, gain_db)
-cues(track_id FK, kind['hot'|'saved'], index, label, position_sec, length_sec, color)
-waveforms(track_id FK, path, samples_per_pixel, created_at)
-crates(id PK, name, position, created_at)
-crate_tracks(crate_id, track_id, position)
+cues(track_id FK, kind['hot'|'saved'], idx, label, position_sec, length_sec, color)
+waveforms(track_id FK, path, columns, created_at, accessed_at, bytes)
+crates(id PK, name UNIQUE, position, created_at)
+crate_tracks(crate_id, track_id, position, added_at)
 play_history(id PK, track_id, deck, started_at, ended_at, mixed_in_track_id)
-jobs(id PK, track_id, kind, state, priority, attempts, last_error, updated_at)
-schema_meta(version)
+jobs(id PK, track_id, kind, state, priority, attempts, last_error, payload, progress, updated_at)
+schema_meta(version, applied_at)
 ```
 
-`jobs` doubles as the queue. The intended runtime queue is BullMQ (as
-specified), which needs Redis; for a desktop app that is a real install
-burden, so the plan is a `QueuePort` interface with a SQLite-backed driver by
-default and a BullMQ driver when `REDIS_URL` is set. Same job semantics, no
-mandatory Redis. Flagged in `docs/ROADMAP.md` as a deviation from the spec.
+`jobs` doubles as the queue. The brief named BullMQ; it needs Redis, a real
+install burden for a desktop app, so `openmix-pipeline` implements the planned
+`QueuePort` trait with the SQLite driver as default (idempotent enqueue,
+stale-`running` crash recovery, priority order) — a Redis-backed driver can be
+added behind the same trait later. Flagged in `docs/ROADMAP.md` as a deviation.
+`rusqlite` bundles SQLite, so no system database is required; two connections
+(library + queue) share the file under WAL mode.
 
 ## 8. Reference implementations studied
 
