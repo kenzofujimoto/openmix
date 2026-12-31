@@ -19,7 +19,8 @@ use openmix_core::types::{SearchQuery, StemName, TrackMetadata};
 use openmix_library::{AnalysisRow, Library};
 use openmix_pipeline::{Home, JobEvent, JobState, Pipeline, SqliteQueue};
 use openmix_sources::{
-    DeezerSource, LocalFolderSource, LocalFolderSourceOptions, ReqwestFetcher, SourceRegistry,
+    DeezerSource, InternetArchiveOptions, InternetArchiveSource, LocalFolderSource,
+    LocalFolderSourceOptions, ReqwestFetcher, SoundCloudOptions, SoundCloudSource, SourceRegistry,
 };
 use openmix_worker::WorkerClient;
 use rusqlite::Connection;
@@ -125,6 +126,18 @@ impl App {
             let _ = registry.register(Arc::new(local), openmix_sources::PRIORITY_LOCAL);
         }
         let _ = registry.register(Arc::new(DeezerSource::new(Arc::clone(&http))), openmix_sources::PRIORITY_DEEZER);
+        // Internet Archive: open search API, full-length audio, no key needed.
+        let _ = registry.register(
+            Arc::new(InternetArchiveSource::new(Arc::clone(&http), InternetArchiveOptions::default())),
+            openmix_sources::PRIORITY_ARCHIVE,
+        );
+        // SoundCloud: official API, but only legacy client ids exist since
+        // 2023, so it stays opt-in like Jamendo.
+        if let Ok(client_id) = std::env::var("SOUNDCLOUD_CLIENT_ID") {
+            if let Ok(soundcloud) = SoundCloudSource::new(Arc::clone(&http), SoundCloudOptions { client_id }) {
+                let _ = registry.register(Arc::new(soundcloud), openmix_sources::PRIORITY_SOUNDCLOUD);
+            }
+        }
         if let Ok(client_id) = std::env::var("JAMENDO_CLIENT_ID") {
             if let Ok(jamendo) = openmix_sources::JamendoSource::new(
                 Arc::clone(&http),

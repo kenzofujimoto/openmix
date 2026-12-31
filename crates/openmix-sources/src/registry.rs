@@ -17,7 +17,11 @@ use openmix_core::types::{
 
 pub const PRIORITY_LOCAL: i32 = 0;
 pub const PRIORITY_JAMENDO: i32 = 10;
+/// Open metadata API, full-length audio, no key needed.
+pub const PRIORITY_ARCHIVE: i32 = 15;
 pub const PRIORITY_DEEZER: i32 = 20;
+/// Official API but needs a legacy client_id (new signups closed).
+pub const PRIORITY_SOUNDCLOUD: i32 = 30;
 /// Grey-zone bridges sort last: they are opt-in and unlicensed.
 pub const PRIORITY_GREY_ZONE: i32 = 100;
 
