@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/openmix-core",
+  "crates/openmix-sources",
+  "crates/openmix-worker",
+  "crates/openmix-audio",
+  "crates/openmix-library",
+  "crates/openmix-pipeline",
+  "apps/openmix-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/kenzofujimoto/openmix"
+
+[workspace.dependencies]
+openmix-core = { path = "crates/openmix-core" }
+openmix-sources = { path = "crates/openmix-sources" }
+openmix-worker = { path = "crates/openmix-worker" }
+openmix-audio = { path = "crates/openmix-audio" }
+openmix-library = { path = "crates/openmix-library" }
+openmix-pipeline = { path = "crates/openmix-pipeline" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

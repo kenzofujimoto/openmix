@@ -1,0 +1,14 @@
+[package]
+name = "openmix-sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pluggable music providers for OpenMix: local folders, Deezer previews, Jamendo CC, opt-in yt-dlp bridge, and the registry that merges them."
+
+[dependencies]
+openmix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+
+[dev-dependencies]

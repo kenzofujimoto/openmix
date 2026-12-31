@@ -1,0 +1,12 @@
+[package]
+name = "openmix-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenMix audio engine: decks, stem channels, EQ, crossfader, WSOLA key-lock, master limiter; renders into a cpal stream."
+
+[dependencies]
+openmix-core.workspace = true
+cpal = "0.15"
+
+[dev-dependencies]
