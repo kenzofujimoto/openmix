@@ -133,6 +133,21 @@ pub struct PlayRecord {
 
 impl Library {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, rusqlite::Error> {
+        // first run has no ~/.openmix yet; SQLite will not create parents
+        let path = path.as_ref();
+        if let Some(dir) = path.parent() {
+            if !dir.as_os_str().is_empty() && !dir.exists() {
+                std::fs::create_dir_all(dir).map_err(|error| {
+                    rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                        Some(format!(
+                            "cannot create database directory {}: {error}",
+                            dir.display()
+                        )),
+                    )
+                })?;
+            }
+        }
         let conn = Connection::open(path)?;
         Self::init(conn)
     }
@@ -635,6 +650,17 @@ mod tests {
             bpm_hint: None,
             gain_hint_db: None,
         }
+    }
+
+    #[test]
+    fn open_creates_missing_parent_directories() {
+        let root = std::env::temp_dir().join(format!("openmix-lib-first-run-{}", std::process::id()));
+        let fresh = root.join("nested").join("library.sqlite");
+        std::fs::remove_dir_all(&root).ok();
+        let lib = Library::open(&fresh).expect("first-run open should create the directory");
+        assert_eq!(lib.version().unwrap(), 1);
+        assert!(fresh.exists());
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
