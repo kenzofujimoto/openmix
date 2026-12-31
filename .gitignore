@@ -1,8 +1,5 @@
-node_modules/
-dist/
-build/
-coverage/
-*.tsbuildinfo
+# Rust
+/target/
 
 # Python
 __pycache__/
@@ -13,3 +10,7 @@ __pycache__/
 # Runtime artifacts (cache lives in ~/.openmix by design, never in the repo)
 .openmix/
 *.log
+
+# Editors / OS
+.DS_Store
+Thumbs.db
