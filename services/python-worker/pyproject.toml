@@ -1,0 +1,25 @@
+[project]
+name = "openmix-worker"
+version = "0.1.0"
+description = "Localhost analysis and stem-separation worker for OpenMix"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "numpy>=1.26",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# Baseline analysis needs none of these; they unlock the offline stem tier.
+# demucs pulls torchaudio, which must match the installed torch CUDA build.
+stems = [
+  "demucs>=4.0",
+]
+dev = [
+  "pytest>=8",
+  "httpx>=0.27",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

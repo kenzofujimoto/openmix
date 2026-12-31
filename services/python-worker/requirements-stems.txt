@@ -1,0 +1,3 @@
+# GPU/CPU stem separation. demucs requires torchaudio; on Windows install the
+# torchaudio wheel that matches your existing torch build *first*, then demucs.
+demucs>=4.0

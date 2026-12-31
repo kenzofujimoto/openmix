@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Runtime artifacts (cache lives in ~/.openmix by design, never in the repo)
+.openmix/
+*.log

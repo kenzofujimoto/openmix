@@ -1,0 +1,10 @@
+# Baseline (BPM / key / beat grid) — these are already installed on a dev box
+# that has the OpenBot node/torch stack.
+fastapi>=0.115
+uvicorn>=0.30
+numpy>=1.26
+pydantic>=2.7
+
+# Offline stem tier (opt-in, ~1 GB extra, needs the torch CUDA build that matches):
+#   pip install -r requirements.txt -r requirements-stems.txt
+# See docs/LEGAL.md section 3 for the model weight licences.
