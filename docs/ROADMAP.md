@@ -155,10 +155,11 @@ contribute). 6 GB VRAM handled htdemucs 4-stem at 30 s without chunk errors.
 ## Test suite state (final, this machine)
 
 ```text
-cargo test --workspace                      131 passed / 0 failed
+cargo test --workspace                      137 passed / 0 failed
   openmix-core   21 · openmix-sources 43 · openmix-worker 11
   openmix-audio  26 lib + 16 mixer integration
   openmix-library 7 · openmix-pipeline 5 · openmix-app 2
+  openmix-spotify 6
 cargo test -p openmix-app --test live -- --ignored   3 passed
   (health/capabilities + real /analyze 119.95 BPM of a 120 BPM click track
    + real /separate → 4 flac stems decoded by ffmpeg, attached to a live deck)
@@ -187,3 +188,39 @@ each verified against the live service the same day:
 New tests: 13 (8 archive mapping/licence/paging + 5 soundcloud gating/mapping),
 suite 117 → 131. `docs/LEGAL.md` rows and `docs/ARCHITECTURE.md` §4 updated
 with the evidence dates.
+
+## Addendum 2026-12-31 (c): gated Spotify adapter (owner decision)
+
+The (b) row ruled librespot out on legal grounds. The owner then decided, on
+2026-12-31, to ship it anyway behind an explicit opt-in — the ToS/account risk
+is the user's to accept, and `docs/LEGAL.md` §5 invariant #2 was rewritten with
+that dated exception rather than left contradicted by the code. Shipped as its
+own crate so the default build's legality never depends on it:
+
+- `crates/openmix-spotify` — `SpotifySource` (implements `TrackSource`) over a
+  `SpotifyBackend` trait, the same seam pattern `YtdlpSource`/`CommandRunner`
+  use, so mapping + gating are unit-tested without an account.
+- `LibrespotBackend` (librespot 0.8.0 as a *library*): OAuth authorization-code
+  + PKCE via `librespot-oauth` (opens the user's own browser, no credential
+  harvesting, token cached at `~/.openmix/spotify/token.json`), Web API
+  search/metadata with the Bearer token, and `librespot-audio` decrypting the
+  **played track** to `~/.openmix/spotify/{id}.ogg` — decks then treat it as a
+  local file (seek/loop/stretch for free, since `processors::to_local_path`
+  already understands `file://`).
+- Triple gate: `enabled: true` **and** `OPENMIX_ALLOW_SPOTIFY=1` **and**
+  `SPOTIFY_CLIENT_ID` (app registered at developer.spotify.com with redirect
+  `http://127.0.0.1:8847/callback`). Registered at `PRIORITY_GREY_ZONE` so a
+  licensed source always wins the dedupe.
+- No circumvention tricks: `offline_download: false`, `LicenseKind::Unknown`
+  with personal-use attribution, and Spotify's key-delivery refusal
+  (`audio key error`, librespot #1649) is surfaced verbatim with a plain
+  explanation, never evaded. Whether any given Premium account can obtain keys
+  is a server-side condition the code cannot change — the live test will show
+  which side of #1649 this account is on.
+- Build fix worth remembering: librespot-core's build script pulls two
+  `vergen-lib` majors through `vergen-gitcl`; `vergen` is pinned to 9.0.6 in
+  the (committed) `Cargo.lock`.
+
+New tests: 6 (double-gate, client-id requirement, licence mapping,
+search/stream via stub backend, Windows `file://`, Web API payload shape).
+Suite 131 → 137.

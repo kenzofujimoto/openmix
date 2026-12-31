@@ -68,6 +68,7 @@ Source gating (all optional; the app runs with none of them):
 | `JAMENDO_CLIENT_ID` | enables the Jamendo CC source ([devportal](https://devportal.jamendo.com/)) |
 | `SOUNDCLOUD_CLIENT_ID` | enables SoundCloud via the official API (legacy keys only) |
 | `OPENMIX_ALLOW_YTDLP=1` | enables the grey-zone yt-dlp bridge (URL-in, no catalog search) |
+| `OPENMIX_ALLOW_SPOTIFY=1` + `SPOTIFY_CLIENT_ID` | enables the grey-zone Spotify adapter (needs your Premium account; first search opens the browser for OAuth — register an app at developer.spotify.com and add `http://127.0.0.1:8847/callback` as redirect URI) |
 
 Internet Archive needs no key and is always on.
 

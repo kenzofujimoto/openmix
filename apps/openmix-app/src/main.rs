@@ -138,6 +138,18 @@ impl App {
                 let _ = registry.register(Arc::new(soundcloud), openmix_sources::PRIORITY_SOUNDCLOUD);
             }
         }
+        // Spotify (grey zone, user decision 2026-12-31): double-gated, needs a
+        // registered app client_id and a Premium account; first search opens
+        // the browser for OAuth. See docs/LEGAL.md §1.
+        if std::env::var("OPENMIX_ALLOW_SPOTIFY").as_deref() == Ok("1") {
+            if let Ok(source) = openmix_spotify::SpotifySource::new(openmix_spotify::SpotifySourceOptions {
+                enabled: true,
+                data_dir: Some(home.root.join("spotify")),
+                ..Default::default()
+            }) {
+                let _ = registry.register(Arc::new(source), openmix_sources::PRIORITY_GREY_ZONE);
+            }
+        }
         if let Ok(client_id) = std::env::var("JAMENDO_CLIENT_ID") {
             if let Ok(jamendo) = openmix_sources::JamendoSource::new(
                 Arc::clone(&http),

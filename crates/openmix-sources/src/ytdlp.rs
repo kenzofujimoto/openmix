@@ -11,8 +11,10 @@
 //! WHAT TO USE INSTEAD: own files (LocalFolderSource), JamendoSource (CC),
 //! or paid licensed DJ pools.
 //!
-//! NOT IMPLEMENTED, ON PURPOSE: Spotify-cookie players, librespot catalogue
-//! streaming, SpotDL, Piped, DRM removal — access-control circumvention.
+//! NOT IMPLEMENTED, ON PURPOSE: Spotify-cookie players, SpotDL, Piped —
+//! access-control circumvention. (librespot catalogue streaming was added
+//! 2026-12-31 as its own double-gated crate, `openmix-spotify`; it is not this
+//! module's business.)
 //!
 //! Enabling requires BOTH `enabled: true` here AND `OPENMIX_ALLOW_YTDLP=1` in
 //! the environment, so a stale config file can never switch it on alone.

@@ -1,0 +1,17 @@
+[package]
+name = "openmix-spotify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Opt-in Spotify Premium source via librespot (grey zone, off by default)"
+
+[dependencies]
+openmix-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+librespot-core = "0.8.0"
+librespot-metadata = "0.8.0"
+librespot-audio = "0.8.0"
+librespot-oauth = "0.8.0"

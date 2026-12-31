@@ -185,7 +185,8 @@ Implemented adapters:
 | `DeezerSource`    | clean       | 30s preview | Metadata + preview for digging/crate building |
 | `SoundCloudSource` | clean, opt-in | yes       | Official v2 API; needs a legacy `SOUNDCLOUD_CLIENT_ID` (new app signups closed 2023); non-streamable tracks filtered |
 | `YtdlpSource`     | grey, opt-in | yes (URL)  | Disabled unless `enabled: true` **and** `OPENMIX_ALLOW_YTDLP=1`; no catalog search |
-| Spotify via cookies / librespot / spotdl | **not implemented** | — | See `docs/LEGAL.md` — librespot is Premium-only and Spotify's key-delivery cutoff (issue #1649) makes it non-functional for most accounts anyway |
+| `SpotifySource` (`openmix-spotify`) | grey, opt-in | yes | Disabled unless `enabled: true` **and** `OPENMIX_ALLOW_SPOTIFY=1` **and** `SPOTIFY_CLIENT_ID`; OAuth PKCE login, Web API search, librespot-audio decrypts the played track to `~/.openmix/spotify/*.ogg`, decks treat it as a local file |
+| Spotify via browser-cookie theft / spotdl | **not implemented** | — | See `docs/LEGAL.md` — the gated adapter uses a real login, not stolen sessions |
 | Bandcamp | **not implemented** | — | No public API; search JSON is behind a JS client challenge (verified live 2026-12-31) |
 
 `SourceRegistry::search_all` fans out to every searchable source in priority
