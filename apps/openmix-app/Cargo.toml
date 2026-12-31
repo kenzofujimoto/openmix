@@ -1,0 +1,23 @@
+[package]
+name = "openmix-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenMix desktop DJ application: egui UI driving the Rust audio engine, SQLite library and job pipeline."
+
+[dependencies]
+openmix-core.workspace = true
+openmix-sources.workspace = true
+openmix-worker.workspace = true
+openmix-audio.workspace = true
+openmix-library.workspace = true
+openmix-pipeline.workspace = true
+eframe = "0.29"
+egui = "0.29"
+serde_json.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[dependencies.reqwest]
+version = "0.12"
+features = ["blocking", "native-tls"]
+default-features = false
